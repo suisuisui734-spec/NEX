@@ -2,6 +2,8 @@
 /build-*/
 /.gradle/
 /.idea/
+/android-app/build/
+local.properties
 *.o
 *.a
 *.so
