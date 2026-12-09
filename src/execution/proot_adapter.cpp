@@ -27,8 +27,9 @@ bool absolute_host_path(const std::string& value) {
 }
 
 bool valid_guest_path(const std::string& value) {
-    if (value.empty() || value.front() != '/' || has_nul(value) ||
-        value.find('\\') != std::string::npos) {
+    if (value.size() < 2U || value.front() != '/' || value.back() == '/' ||
+        has_nul(value) || value.find('\\') != std::string::npos ||
+        value.find(':') != std::string::npos) {
         return false;
     }
     std::size_t start = 1U;
@@ -36,7 +37,7 @@ bool valid_guest_path(const std::string& value) {
         const auto end = value.find('/', start);
         const auto segment = value.substr(
             start, end == std::string::npos ? std::string::npos : end - start);
-        if (segment == "." || segment == "..") return false;
+        if (segment.empty() || segment == "." || segment == "..") return false;
         if (end == std::string::npos) break;
         start = end + 1U;
     }
@@ -62,6 +63,26 @@ bool canonical_path(const std::string& input, std::string& output) {
     if (realpath(input.c_str(), resolved) == nullptr) return false;
     output.assign(resolved);
     return true;
+}
+
+bool executable_guest_file(const std::string& rootfs, const std::string& guest_path) {
+    std::string current = rootfs;
+    const std::string relative = guest_path.substr(1U);
+    std::size_t start = 0U;
+    for (;;) {
+        const auto end = relative.find('/', start);
+        const std::string segment = relative.substr(
+            start, end == std::string::npos ? std::string::npos : end - start);
+        if (segment.empty()) return false;
+        current += "/" + segment;
+        struct stat metadata {};
+        if (lstat(current.c_str(), &metadata) != 0) return false;
+        if (end == std::string::npos) {
+            return S_ISREG(metadata.st_mode) && access(current.c_str(), X_OK) == 0;
+        }
+        if (!S_ISDIR(metadata.st_mode)) return false;
+        start = end + 1U;
+    }
 }
 
 bool valid_environment_name(const std::string& name) {
@@ -166,13 +187,17 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         return plan;
     }
 
-    const std::string box64_host = rootfs + config.box64_guest_path;
-    const std::string wine_host = rootfs + config.wine_guest_path;
-    if (!is_executable(box64_host)) {
+    if (rootfs.find(':') != std::string::npos ||
+        prefix.find(':') != std::string::npos ||
+        game_directory.find(':') != std::string::npos) {
+        plan.error = ProotLaunchError::InvalidPath;
+        return plan;
+    }
+    if (!executable_guest_file(rootfs, config.box64_guest_path)) {
         plan.error = ProotLaunchError::Box64NotFound;
         return plan;
     }
-    if (!is_executable(wine_host)) {
+    if (!executable_guest_file(rootfs, config.wine_guest_path)) {
         plan.error = ProotLaunchError::WineNotFound;
         return plan;
     }

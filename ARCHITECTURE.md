@@ -17,7 +17,7 @@ The intended runtime chain is:
 5. Wine: an x86_64 Linux guest runtime running through Box64.
 6. Windows executable: loaded by Wine.
 
-A direct execve from the Android/Bionic process into a normal Linux/glibc Box64 binary is not a supported substitute for PRoot. The official Box64 compilation guide marks native Termux as experimental and says that build does not run Linux binaries. The Android application therefore rejects the old direct Box64-to-Wine process adapter at runtime. The PRoot process adapter, rootfs path binding and guest-path mapping are not yet implemented, so Android game launch remains disabled.
+A direct execve from the Android/Bionic process into a normal Linux/glibc Box64 binary is not a supported substitute for PRoot. The official Box64 compilation guide marks native Termux as experimental and says that build does not run Linux binaries. The Android app now launches an Android/Bionic PRoot executable using fork/execve, passes arguments without shell interpolation, binds the game folder and existing prefix, and maps them to stable guest paths. The chain is PRoot -> glibc rootfs -> Box64 -> Wine -> game EXE. The bridge is unit-tested against a stub executable but has not been validated with a real PRoot build or game on a physical device.
 
 References:
 - https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md#for-termux
@@ -29,7 +29,7 @@ The existing POSIX Box64 process adapter remains useful for host-side integratio
 
 The prefix is not created or mutated. Prefix architecture is supplied as metadata. The Proton mode accepts a Wine ELF from a Proton distribution; it does not invoke the Proton launcher or reproduce Steam's environment.
 
-## Runtime Pack v1
+## Runtime Pack v2
 
 The package installer expects four required roles:
 - proot: Android-native ARM64/Bionic executable.
@@ -37,9 +37,9 @@ The package installer expects four required roles:
 - box64: metadata-only entrypoint pointing to an executable AArch64/glibc file owned by rootfs.
 - wine: metadata-only entrypoint pointing to an executable x86_64 Linux file owned by rootfs.
 
-The importer verifies an out-of-band archive SHA-256, manifest schema, target metadata, declared files, file sizes and SHA-256 values. It extracts only to app-private staging storage, checks the PRoot/Box64/Wine ELF machine values and publishes the version folder only on success.
+The importer verifies an out-of-band archive SHA-256, manifest schema, target metadata, declared filesystem objects, payload sizes and SHA-256 values. Format v2 explicitly records regular files, directories, symlinks, hardlinks and POSIX permission bits. Symlink and hardlink targets are carried as ordinary ZIP payloads and restored into app-private staging storage with Android filesystem calls; they are never interpreted as ZIP symlink entries. The importer checks the PRoot/Box64/Wine ELF machine values and publishes the version folder only on success.
 
-Important limitation: the current builder and installer support regular files only. They do not preserve Linux rootfs symbolic links, ownership, device nodes or special files. A complete production rootfs package cannot be built until a safe rootfs archive/restore layer is implemented. No distributable runtime pack is published.
+Owner/group IDs, device nodes, FIFOs, sockets and other special filesystem objects are not preserved. The builder rejects unsupported objects. No production runtime pack is published.
 
 ## Android path constraints
 
@@ -50,7 +50,7 @@ The current sample UI accepts absolute host-side paths for future launch configu
 - Core: lifecycle, validated configuration, diagnostics and stable APIs.
 - Host execution adapter: Box64 process invocation and process lifecycle for host tests/compatible Linux.
 - Android runtime manager: archive integrity checks and private-storage installation.
-- Android execution (future): PRoot invocation, rootfs bind mounts, path mapping and Wine-prefix mapping.
+- Android execution: PRoot invocation, rootfs bind mounts, game/prefix path mapping and process lifecycle; hardware compatibility remains unverified.
 - Graphics: Vulkan capability detection, Mali-first validation, generic Vulkan fallback.
 - Android bridge: JNI registration, Java facade, process diagnostics and Vulkan summary.
 - Performance telemetry: frame-time, CPU/GPU, memory, shader-stutter and thermal metrics (future).

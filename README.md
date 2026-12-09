@@ -8,10 +8,10 @@ The repository contains:
 - C++20 runtime lifecycle core and validated configuration.
 - C ABI for lifecycle, Vulkan probing, diagnostics and process control.
 - Mali-aware Android Vulkan physical-device detection.
-- Host-side Box64 -> Wine ELF -> Windows executable process adapter, using argv/execve without shell interpolation.
+- Host-side Box64 -> Wine process adapter and Android PRoot -> Box64 -> Wine process adapter, both using argv/execve without shell interpolation.
 - Wine/Proton-Wine-binary launch planning and existing-prefix validation for the host adapter.
 - Android JNI facade and ARM64 debug APK.
-- .nexpak builder/verifier, Android private-storage importer, archive SHA-256 checks, per-file hashes and ELF machine validation.
+- .nexpak v2 builder/verifier and Android private-storage importer, preserving regular files, directories, symlinks, hardlinks and POSIX permission bits with SHA-256 verification.
 - GitHub Actions for host tests, Android ARM64 compilation, APK packaging and Runtime Pack contract tests.
 
 ## Android execution architecture
@@ -22,7 +22,7 @@ Android ARM64/Bionic app -> PRoot (Android/Bionic) -> AArch64 Linux/glibc rootfs
 
 This distinction matters: the official Box64 compile guide labels native Termux builds experimental and says they do not run Linux binaries. It documents a separate ARM64 build configuration for CHRoot/PRoot environments. See the [Box64 compile guide](https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md#for-termux) and [upstream maintainer discussion](https://github.com/ptitSeb/box64/discussions/752).
 
-The Android app's Runtime Pack importer expects PRoot as the native executable, a separate Linux/glibc rootfs, Box64 inside that rootfs, and x86_64 Wine inside that rootfs. The old direct Box64->Wine process adapter is host-only; Android calls are rejected and the app's game-launch controls remain disabled until the PRoot process bridge is implemented.
+The Android app's Runtime Pack importer expects PRoot as the native executable, a separate Linux/glibc rootfs, Box64 inside that rootfs, and x86_64 Wine inside that rootfs. The Android PRoot adapter now launches that chain without a shell, binds /dev, /proc, /sys, the selected game folder and the existing Wine prefix, then maps the game EXE into the guest path. The direct Box64->Wine adapter remains host-only.
 
 ## Android app
 
@@ -48,18 +48,18 @@ GitHub Actions uploads the ARM64 debug APK and the standalone native core artifa
 ## Not yet implemented
 
 - PRoot-based Android process execution and bind-mount orchestration.
-- Safe preservation and restoration of Linux rootfs symlinks and special metadata.
+- Linux rootfs owner/group IDs, device nodes, FIFOs and sockets; special filesystem objects are rejected instead of silently flattened.
 - A complete, reproducible PRoot + glibc rootfs + Box64 + Wine runtime pack.
 - Signed runtime catalog and runtime download/update manager.
 - Wine prefix creation/repair and full Proton/Steam environment.
 - DXVK/VKD3D activation, graphics surface/swapchain path and Mali-specific game validation.
-- Real Windows game execution tests on an Android device.
+- Real Windows game execution tests on an Android device; the PRoot bridge is compiled and unit-tested but has not been exercised against a production runtime on hardware.
 - FPS/frametime/thermal comparisons. No performance gain is claimed before measurement.
 
-## Runtime Pack milestone (0.8.0)
+## Runtime Pack and launch milestone (0.9.0)
 
-Format v1 now rejects the misleading Bionic-Box64-plus-Linux-Wine layout. It requires four roles: Android/Bionic PRoot, a Linux/glibc rootfs, a Box64 AArch64/glibc entrypoint in that rootfs, and an x86_64 Linux Wine entrypoint in the same rootfs. The app verifies and installs these files but intentionally does not launch a game yet.
+Format v2 separates the Android/Bionic PRoot executable from an AArch64 Linux/glibc rootfs containing Box64 and x86_64 Wine. The builder and installer preserve regular-file contents, directory structure, POSIX permission bits, symlink targets and hardlink relationships. Link targets are represented as manifest metadata and ordinary ZIP payloads; the installer recreates them only inside its private staging directory. The builder rejects device nodes, FIFOs, sockets and other unsupported special files rather than dropping them.
 
-The current builder/importer accepts regular files only. Because a normal Linux rootfs uses symbolic links, this stage is a packaging contract and installer foundation—not a complete distributable runtime. No production .nexpak or runtime binary payload is published yet.
+The PRoot bridge now prepares an argv-safe process launch with isolated guest paths for the game directory and Wine prefix. It is a process orchestration layer, not a native game port. The APK and CI tests do not prove that a specific PRoot binary, rootfs, Box64/Wine combination or game works on a Mali device. Rootfs owner/group IDs and special device metadata are not preserved. No production .nexpak or runtime binary payload is published yet.
 
 Pack specification and builder: docs/RUNTIME_PACK_FORMAT.md, tools/runtime_pack.py, tools/runtime-pack-descriptor.example.json. Runtime pack contract tests run in the NEX Runtime Pack Validation workflow.

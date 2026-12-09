@@ -259,7 +259,7 @@ public final class MainActivity extends Activity {
                             .apply();
                     packStatusView.setText(
                             "Installed " + pack.packId + " v" + pack.version +
-                            " • " + pack.fileCount + " verified files\n" +
+                            " • " + pack.fileCount + " verified filesystem objects\n" +
                             "PRoot: Android ARM64/Bionic\n" +
                             "Box64: AArch64/glibc inside Linux rootfs\n" +
                             "Wine: x86_64 Linux guest ELF\n" +

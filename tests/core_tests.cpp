@@ -1,10 +1,15 @@
 #include "nex/core/runtime.hpp"
 #include "nex/execution/box64_adapter.hpp"
 #include "nex/execution/compatibility_adapter.hpp"
+#include "nex/execution/proot_adapter.hpp"
 #include "nex/graphics/vulkan_probe.hpp"
 #include "nex/nex.h"
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <string>
+#include <stdlib.h>
 
 static void require(bool condition, const char* message) {
     if (!condition) {
@@ -165,6 +170,109 @@ int main() {
     require(c_compatibility_error ==
                 static_cast<unsigned int>(nex::CompatibilityError::PrefixNotFound),
             "C ABI reports missing prefix error");
+
+    char proot_test_template[] = "/tmp/nex-proot-test-XXXXXX";
+    char* proot_test_directory = mkdtemp(proot_test_template);
+    require(proot_test_directory != nullptr, "create temporary PRoot fixture");
+    const std::filesystem::path proot_base(proot_test_directory);
+    const auto rootfs = proot_base / "rootfs";
+    const auto prefix_directory = proot_base / "prefix";
+    const auto game_directory = proot_base / "game";
+    std::filesystem::create_directories(rootfs / "usr/local/bin");
+    std::filesystem::create_directories(rootfs / "opt/wine/bin");
+    std::filesystem::create_directories(prefix_directory);
+    std::filesystem::create_directories(game_directory);
+    const auto box64_fixture = rootfs / "usr/local/bin/box64";
+    const auto wine_fixture = rootfs / "opt/wine/bin/wine64";
+    std::filesystem::copy_file("/bin/true", box64_fixture);
+    std::filesystem::copy_file("/bin/true", wine_fixture);
+    std::filesystem::permissions(
+        box64_fixture, std::filesystem::perms::owner_all |
+        std::filesystem::perms::group_read | std::filesystem::perms::group_exec |
+        std::filesystem::perms::others_read | std::filesystem::perms::others_exec);
+    std::filesystem::permissions(
+        wine_fixture, std::filesystem::perms::owner_all |
+        std::filesystem::perms::group_read | std::filesystem::perms::group_exec |
+        std::filesystem::perms::others_read | std::filesystem::perms::others_exec);
+    const auto game_executable = game_directory / "Game With Spaces.exe";
+    {
+        std::ofstream game_file(game_executable);
+        game_file << "fixture";
+    }
+
+    nex::ProotLaunchConfig proot_config{};
+    proot_config.proot_path = "/bin/true";
+    proot_config.rootfs_path = rootfs.string();
+    proot_config.box64_guest_path = "/usr/local/bin/box64";
+    proot_config.wine_guest_path = "/opt/wine/bin/wine64";
+    proot_config.prefix_path = prefix_directory.string();
+    proot_config.windows_executable = game_executable.string();
+    proot_config.working_directory = game_directory.string();
+    proot_config.prefix_architecture = nex::PrefixArchitecture::Win64;
+    proot_config.game_arguments = {"argument with spaces", "--native-test"};
+    proot_config.environment_overrides = {{"DXVK_ASYNC", "1"}};
+
+    const auto proot_plan = nex::build_proot_launch_plan(proot_config);
+    require(proot_plan.valid(), "valid PRoot launch plan is accepted");
+    require(proot_plan.arguments.size() >= 20U, "PRoot argv includes runtime and game arguments");
+    require(proot_plan.arguments[0] == "-0" &&
+            proot_plan.arguments[1] == "--kill-on-exit" &&
+            proot_plan.arguments[2] == "-r",
+            "PRoot argv has isolated root configuration");
+    require(proot_plan.arguments[16] == "/usr/local/bin/box64" &&
+            proot_plan.arguments[17] == "/opt/wine/bin/wine64",
+            "PRoot argv executes Box64 then Wine inside the guest root");
+    require(proot_plan.arguments[18] == "/mnt/nex-game/Game With Spaces.exe" &&
+            proot_plan.arguments[19] == "argument with spaces",
+            "PRoot argv preserves paths and arguments with spaces");
+    require(proot_plan.environment_overrides[0].name == "WINEPREFIX" &&
+            proot_plan.environment_overrides[0].value == "/mnt/nex-prefix",
+            "PRoot maps the host Wine prefix into the guest environment");
+    require(proot_plan.environment_overrides.back().name == "DXVK_ASYNC",
+            "PRoot keeps allowed caller environment overrides");
+
+    proot_config.box64_guest_path = "/usr/local/bin/../box64";
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidPath,
+            "PRoot rejects guest path traversal");
+    proot_config.box64_guest_path = "/usr/local/bin/box64";
+    proot_config.environment_overrides = {{"WINEPREFIX", "/outside"}};
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidEnvironment,
+            "PRoot does not allow overriding its isolated Wine prefix");
+    proot_config.environment_overrides.clear();
+
+    const auto proot_started = nex::launch_proot(proot_config);
+    require(proot_started.success(), "PRoot adapter starts executable without a shell");
+    auto proot_process = proot_started.process;
+    const auto proot_wait = nex::wait_for_process(proot_process, 2000U);
+    require(proot_wait.completed && proot_wait.exit_code == 0,
+            "PRoot process handle reaps child and returns exit code");
+
+    const char* proot_c_game_args[] = {"--c-api"};
+    NexProotLaunchConfig c_proot_config{};
+    c_proot_config.proot_path = "/bin/true";
+    c_proot_config.rootfs_path = rootfs.c_str();
+    c_proot_config.box64_guest_path = "/usr/local/bin/box64";
+    c_proot_config.wine_guest_path = "/opt/wine/bin/wine64";
+    c_proot_config.prefix_path = prefix_directory.c_str();
+    c_proot_config.windows_executable = game_executable.c_str();
+    c_proot_config.working_directory = game_directory.c_str();
+    c_proot_config.prefix_architecture = NEX_PREFIX_WIN64;
+    c_proot_config.game_arguments = proot_c_game_args;
+    c_proot_config.game_argument_count = 1U;
+    unsigned int proot_c_error = 99U;
+    int proot_c_errno = 99;
+    void* proot_c_handle = nex_proot_launch(
+        &c_proot_config, &proot_c_error, &proot_c_errno);
+    require(proot_c_handle != nullptr && proot_c_error == 0U && proot_c_errno == 0,
+            "C ABI launches PRoot adapter");
+    NexProcessResult proot_c_result{-1, 0, 0};
+    require(nex_process_wait(proot_c_handle, 2000U, &proot_c_result) == 1 &&
+            proot_c_result.exit_code == 0,
+            "C ABI waits for PRoot process completion");
+    nex_process_destroy(proot_c_handle);
+    std::filesystem::remove_all(proot_base);
 #endif
 
     void* graphics = nex_graphics_probe_create();

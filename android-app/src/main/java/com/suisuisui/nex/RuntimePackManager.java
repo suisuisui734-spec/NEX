@@ -3,6 +3,8 @@ package com.suisuisui.nex;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Build;
+import android.system.ErrnoException;
+import android.system.Os;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -14,6 +16,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -36,7 +41,7 @@ import java.util.zip.ZipFile;
  */
 public final class RuntimePackManager {
     private static final String FORMAT = "nex-runtime-pack";
-    private static final int FORMAT_VERSION = 1;
+    private static final int FORMAT_VERSION = 2;
     private static final long MAX_ARCHIVE_BYTES = 2L * 1024L * 1024L * 1024L;
     private static final long MAX_FILE_BYTES = 1024L * 1024L * 1024L;
     private static final long MAX_EXPANDED_BYTES = 3L * 1024L * 1024L * 1024L;
@@ -77,13 +82,20 @@ public final class RuntimePackManager {
         final String sha256;
         final boolean executable;
         final String componentId;
+        final String type;
+        final String linkTarget;
+        final int mode;
 
-        PackFile(String path, long size, String sha256, boolean executable, String componentId) {
+        PackFile(String path, long size, String sha256, boolean executable,
+                 String componentId, String type, String linkTarget, int mode) {
             this.path = path;
             this.size = size;
             this.sha256 = sha256;
             this.executable = executable;
             this.componentId = componentId;
+            this.type = type;
+            this.linkTarget = linkTarget;
+            this.mode = mode;
         }
     }
 
@@ -157,7 +169,6 @@ public final class RuntimePackManager {
                 if (!runtimeRoot.exists() && !runtimeRoot.mkdirs()) {
                     throw new IOException("Cannot create private runtime directory.");
                 }
-                String rootPath = runtimeRoot.getCanonicalPath() + File.separator;
                 File target = new File(runtimeRoot, pack.id + "-" + pack.version);
                 if (target.exists()) {
                     throw new IOException("This runtime pack version is already installed.");
@@ -167,7 +178,7 @@ public final class RuntimePackManager {
                 if (!staging.delete() || !staging.mkdir()) {
                     throw new IOException("Cannot create runtime installation staging directory.");
                 }
-                extractAndVerify(zip, entries, pack, staging, rootPath);
+                extractAndVerify(zip, entries, pack, staging);
 
                 Component proot = pack.components.get("proot");
                 Component box64 = pack.components.get("box64");
@@ -230,6 +241,7 @@ public final class RuntimePackManager {
     private static Map<String, ZipEntry> enumerateAndValidateEntries(ZipFile zip)
             throws IOException {
         Map<String, ZipEntry> entries = new HashMap<>();
+        Set<String> normalizedNames = new HashSet<>();
         Enumeration<? extends ZipEntry> enumeration = zip.entries();
         while (enumeration.hasMoreElements()) {
             ZipEntry entry = enumeration.nextElement();
@@ -237,6 +249,9 @@ public final class RuntimePackManager {
             String normalized = entry.isDirectory() && name.endsWith("/")
                     ? name.substring(0, name.length() - 1) : name;
             validateRelativePath(normalized);
+            if (!normalizedNames.add(normalized)) {
+                throw new IOException("Runtime pack contains colliding file/directory entries.");
+            }
             if (entries.put(name, entry) != null) {
                 throw new IOException("Runtime pack contains duplicate ZIP entries.");
             }
@@ -326,6 +341,10 @@ public final class RuntimePackManager {
                     !expectedExecution.equals(componentJson.getString("execution"))) {
                 throw new IOException("Invalid runtime component execution metadata: " + id);
             }
+            if ("rootfs".equals(id) &&
+                    !"nex-fs-objects-v1".equals(componentJson.optString("filesystem_format"))) {
+                throw new IOException("Linux rootfs must use the metadata-preserving filesystem format.");
+            }
             String componentVersion = componentJson.getString("version");
             if (!VERSION.matcher(componentVersion).matches() ||
                     !componentJson.has("required") ||
@@ -356,16 +375,45 @@ public final class RuntimePackManager {
                 }
                 long size = fileJson.getLong("size_bytes");
                 String checksum = fileJson.getString("sha256").toLowerCase(Locale.ROOT);
-                if (size <= 0L || size > MAX_FILE_BYTES || !SHA256.matcher(checksum).matches() ||
-                        !(fileJson.opt("executable") instanceof Boolean)) {
-                    throw new IOException("Invalid runtime file record: " + path);
+                String type = fileJson.getString("type");
+                int mode = fileJson.getInt("mode");
+                String linkTarget = fileJson.has("link_target")
+                        ? fileJson.getString("link_target") : null;
+                boolean executable = fileJson.getBoolean("executable");
+                if (size < 0L || size > MAX_FILE_BYTES || !SHA256.matcher(checksum).matches() ||
+                        mode < 0 || mode > 0777 ||
+                        !("regular".equals(type) || "directory".equals(type) ||
+                          "symlink".equals(type) || "hardlink".equals(type)) ||
+                        ("directory".equals(type) && (size != 0L || executable)) ||
+                        (!"directory".equals(type) && size == 0L && !"regular".equals(type)) ||
+                        (!"regular".equals(type) && executable)) {
+                    throw new IOException("Invalid runtime filesystem object: " + path);
+                }
+                if ("symlink".equals(type) || "hardlink".equals(type)) {
+                    if (linkTarget == null || linkTarget.isEmpty() ||
+                            linkTarget.indexOf('\0') >= 0 ||
+                            linkTarget.getBytes(StandardCharsets.UTF_8).length > 4096 ||
+                            size != linkTarget.getBytes(StandardCharsets.UTF_8).length) {
+                        throw new IOException("Invalid filesystem link target: " + path);
+                    }
+                    if ("hardlink".equals(type)) {
+                        validateRelativePath(linkTarget);
+                        if (!linkTarget.startsWith("rootfs/")) {
+                            throw new IOException("Hardlinks must target another object inside rootfs/.");
+                        }
+                    }
+                } else if (linkTarget != null) {
+                    throw new IOException("Non-link object declares link_target: " + path);
+                }
+                if ("regular".equals(type) && executable != ((mode & 0111) != 0)) {
+                    throw new IOException("Executable metadata does not match mode bits: " + path);
                 }
                 totalBytes += size;
                 if (totalBytes > MAX_EXPANDED_BYTES) {
                     throw new IOException("Runtime pack exceeds the 3 GiB expanded-size limit.");
                 }
-                PackFile file = new PackFile(path, size, checksum,
-                        fileJson.getBoolean("executable"), id);
+                PackFile file = new PackFile(path, size, checksum, executable, id,
+                        type, linkTarget, mode);
                 componentFiles.add(file);
                 allFiles.add(file);
             }
@@ -380,7 +428,8 @@ public final class RuntimePackManager {
                 if ("proot".equals(id)) {
                     boolean entrypointExecutable = false;
                     for (PackFile file : componentFiles) {
-                        if (file.path.equals(entrypoint) && file.executable) {
+                        if (file.path.equals(entrypoint) && file.executable &&
+                                "regular".equals(file.type)) {
                             entrypointExecutable = true;
                             break;
                         }
@@ -405,13 +454,29 @@ public final class RuntimePackManager {
             String entrypoint = components.get(id).entrypoint;
             boolean foundExecutable = false;
             for (PackFile file : allFiles) {
-                if (file.path.equals(entrypoint) && file.executable) {
+                if (file.path.equals(entrypoint) && file.executable &&
+                        "regular".equals(file.type)) {
                     foundExecutable = true;
                     break;
                 }
             }
             if (!foundExecutable) {
                 throw new IOException(id + " entrypoint must be an executable file in the rootfs component.");
+            }
+        }
+        for (PackFile file : allFiles) {
+            if (!"hardlink".equals(file.type)) continue;
+            PackFile targetFile = null;
+            for (PackFile candidate : allFiles) {
+                if (candidate.path.equals(file.linkTarget)) {
+                    targetFile = candidate;
+                    break;
+                }
+            }
+            if (targetFile == null || !"rootfs".equals(targetFile.componentId) ||
+                    !"regular".equals(targetFile.type) || targetFile.mode != file.mode) {
+                throw new IOException("Hardlink target must be a declared rootfs regular file: " +
+                        file.path);
             }
         }
         return new Pack(packId, version, allFiles, components);
@@ -434,44 +499,90 @@ public final class RuntimePackManager {
             String name = item.getKey();
             ZipEntry entry = item.getValue();
             if (entry.isDirectory()) {
-                String directory = name.substring(0, name.length() - 1) + "/";
-                boolean used = false;
-                for (String path : declared) {
-                    if (path.startsWith(directory)) {
-                        used = true;
-                        break;
-                    }
+                String normalized = name.substring(0, name.length() - 1);
+                if (!declared.contains(normalized)) {
+                    throw new IOException("Undeclared directory in runtime pack: " + name);
                 }
-                if (!used) throw new IOException("Undeclared directory in runtime pack: " + name);
             } else if (!"manifest.json".equals(name) && !declared.contains(name)) {
                 throw new IOException("Undeclared file in runtime pack: " + name);
             }
         }
         for (PackFile file : pack.files) {
-            ZipEntry entry = entries.get(file.path);
-            if (entry == null || entry.isDirectory() || entry.getSize() != file.size) {
-                throw new IOException("Runtime pack file is missing or has the wrong size: " +
+            String archiveName = "directory".equals(file.type) ? file.path + "/" : file.path;
+            ZipEntry entry = entries.get(archiveName);
+            if (entry == null || entry.getSize() != file.size ||
+                    entry.isDirectory() != "directory".equals(file.type)) {
+                throw new IOException("Runtime pack object is missing or has the wrong type/size: " +
                         file.path);
             }
         }
     }
 
     private static void extractAndVerify(ZipFile zip, Map<String, ZipEntry> entries,
-                                         Pack pack, File staging, String runtimeRootPrefix)
+                                         Pack pack, File staging)
             throws IOException, NoSuchAlgorithmException {
-        String stagingPrefix = staging.getCanonicalPath() + File.separator;
+        List<PackFile> hardlinks = new ArrayList<>();
+        List<PackFile> directories = new ArrayList<>();
+
+        File rootfs = new File(staging, "rootfs");
+        if (!rootfs.exists() && !rootfs.mkdirs()) {
+            throw new IOException("Cannot create Linux rootfs destination.");
+        }
+
         for (PackFile file : pack.files) {
-            File destination = checkedChild(staging, file.path);
-            String destinationPath = destination.getCanonicalPath();
-            if (!destinationPath.startsWith(stagingPrefix) ||
-                    !destinationPath.startsWith(runtimeRootPrefix)) {
-                throw new IOException("Runtime pack path escaped the private install directory.");
+            File destination = safeDestination(staging, file.path);
+            ensureSafeParent(staging, destination);
+            String archiveName = "directory".equals(file.type) ? file.path + "/" : file.path;
+            ZipEntry entry = entries.get(archiveName);
+            if (entry == null) throw new IOException("Missing package object: " + file.path);
+
+            if ("directory".equals(file.type)) {
+                if (Files.isSymbolicLink(destination.toPath())) {
+                    throw new IOException("Directory path collides with a symlink: " + file.path);
+                }
+                if (!destination.exists() && !destination.mkdir()) {
+                    throw new IOException("Cannot create rootfs directory: " + file.path);
+                }
+                if (!destination.isDirectory()) {
+                    throw new IOException("Rootfs directory path is occupied by a non-directory.");
+                }
+                verifyPayload(zip, entry, file);
+                directories.add(file);
+                continue;
             }
-            File parent = destination.getParentFile();
-            if (!parent.exists() && !parent.mkdirs()) {
-                throw new IOException("Cannot create runtime component directory.");
+
+            if ("symlink".equals(file.type) || "hardlink".equals(file.type)) {
+                byte[] payload;
+                try (InputStream input = zip.getInputStream(entry)) {
+                    payload = readLimitedBytes(input, 4096);
+                }
+                verifyBytes(payload, file);
+                String target = new String(payload, StandardCharsets.UTF_8);
+                if (!target.equals(file.linkTarget) || target.isEmpty() ||
+                        target.indexOf('\0') >= 0) {
+                    throw new IOException("Filesystem link metadata mismatch: " + file.path);
+                }
+                if (Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Duplicate filesystem destination: " + file.path);
+                }
+                if ("symlink".equals(file.type)) {
+                    try {
+                        Os.symlink(target, destination.getAbsolutePath());
+                    } catch (ErrnoException error) {
+                        throw new IOException("Cannot restore rootfs symlink: " + file.path, error);
+                    }
+                } else {
+                    hardlinks.add(file);
+                }
+                continue;
             }
-            ZipEntry entry = entries.get(file.path);
+
+            if (!"regular".equals(file.type)) {
+                throw new IOException("Unsupported rootfs object type: " + file.type);
+            }
+            if (Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Duplicate filesystem destination: " + file.path);
+            }
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             long copied = 0L;
             try (InputStream input = zip.getInputStream(entry);
@@ -481,19 +592,112 @@ public final class RuntimePackManager {
                 while ((count = input.read(buffer)) != -1) {
                     copied += count;
                     if (copied > file.size) {
-                        throw new IOException("Runtime file expanded beyond its declared size.");
+                        throw new IOException("Runtime object expanded beyond its declared size.");
                     }
                     digest.update(buffer, 0, count);
                     output.write(buffer, 0, count);
                 }
                 output.getFD().sync();
             }
-            if (copied != file.size || !constantTimeEquals(toHex(digest.digest()), file.sha256)) {
-                throw new IOException("Runtime file checksum verification failed: " + file.path);
+            if (copied != file.size ||
+                    !constantTimeEquals(toHex(digest.digest()), file.sha256)) {
+                throw new IOException("Runtime object checksum verification failed: " + file.path);
             }
-            if (file.executable && !destination.setExecutable(true, false)) {
-                throw new IOException("Cannot set executable permission: " + file.path);
+            chmod(destination, file.mode);
+        }
+
+        for (PackFile file : hardlinks) {
+            File destination = safeDestination(staging, file.path);
+            File source = safeDestination(staging, file.linkTarget);
+            ensureSafeParent(staging, destination);
+            ensureSafeParent(staging, source);
+            if (!Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS) ||
+                    Files.isSymbolicLink(source.toPath()) ||
+                    Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Hardlink target is missing or unsafe: " + file.path);
             }
+            try {
+                Os.link(source.getAbsolutePath(), destination.getAbsolutePath());
+            } catch (ErrnoException error) {
+                throw new IOException("Cannot restore rootfs hardlink: " + file.path, error);
+            }
+        }
+
+        directories.sort((left, right) ->
+                Integer.compare(right.path.split("/").length, left.path.split("/").length));
+        for (PackFile file : directories) {
+            chmod(safeDestination(staging, file.path), file.mode);
+        }
+    }
+
+    private static File safeDestination(File staging, String relativePath) throws IOException {
+        validateRelativePath(relativePath);
+        Path root = staging.getAbsoluteFile().toPath().normalize();
+        Path child = root.resolve(relativePath).normalize();
+        if (!child.startsWith(root) || child.equals(root)) {
+            throw new IOException("Runtime pack path escapes its install directory.");
+        }
+        return child.toFile();
+    }
+
+    private static void ensureSafeParent(File staging, File destination) throws IOException {
+        Path root = staging.getAbsoluteFile().toPath().normalize();
+        Path parent = destination.getAbsoluteFile().toPath().normalize().getParent();
+        if (parent == null || !parent.startsWith(root)) {
+            throw new IOException("Runtime object parent escapes the install directory.");
+        }
+        Path current = root;
+        for (Path segment : root.relativize(parent)) {
+            current = current.resolve(segment);
+            if (Files.isSymbolicLink(current)) {
+                throw new IOException("Archive attempts to extract through a symbolic-link parent.");
+            }
+            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Runtime object parent is not a directory.");
+                }
+            } else {
+                Files.createDirectory(current);
+            }
+        }
+    }
+
+    private static void verifyPayload(ZipFile zip, ZipEntry entry, PackFile file)
+            throws IOException, NoSuchAlgorithmException {
+        byte[] payload;
+        try (InputStream input = zip.getInputStream(entry)) {
+            payload = readLimitedBytes(input, 1);
+        }
+        verifyBytes(payload, file);
+    }
+
+    private static void verifyBytes(byte[] payload, PackFile file)
+            throws IOException, NoSuchAlgorithmException {
+        if (payload.length != file.size ||
+                !constantTimeEquals(toHex(MessageDigest.getInstance("SHA-256").digest(payload)),
+                        file.sha256)) {
+            throw new IOException("Runtime object checksum verification failed: " + file.path);
+        }
+    }
+
+    private static byte[] readLimitedBytes(InputStream input, int maxBytes) throws IOException {
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[1024];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            if (output.size() + count > maxBytes) {
+                throw new IOException("Filesystem link payload exceeds the safety limit.");
+            }
+            output.write(buffer, 0, count);
+        }
+        return output.toByteArray();
+    }
+
+    private static void chmod(File file, int mode) throws IOException {
+        try {
+            Os.chmod(file.getAbsolutePath(), mode & 0777);
+        } catch (ErrnoException error) {
+            throw new IOException("Cannot restore Linux permission bits: " + file.getPath(), error);
         }
     }
 
@@ -565,8 +769,8 @@ public final class RuntimePackManager {
     }
 
     private static void deleteRecursively(File file) {
-        if (file == null || !file.exists()) return;
-        if (file.isDirectory()) {
+        if (file == null || (!file.exists() && !Files.isSymbolicLink(file.toPath()))) return;
+        if (!Files.isSymbolicLink(file.toPath()) && file.isDirectory()) {
             File[] children = file.listFiles();
             if (children != null) {
                 for (File child : children) deleteRecursively(child);
