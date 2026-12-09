@@ -1,11 +1,11 @@
 #include "nex/execution/box64_adapter.hpp"
 
 #include <cerrno>
+#include <cctype>
 #include <chrono>
-#include <csignal>
-#include <cstring>
+#include <cstdlib>
+#include <string>
 #include <thread>
-#include <utility>
 #include <vector>
 
 #include <sys/stat.h>
@@ -17,7 +17,7 @@ namespace nex {
 namespace {
 
 bool has_embedded_nul(const std::string& value) {
-    return value.find('\0') != std::string::npos;
+    return value.find('\\0') != std::string::npos;
 }
 
 bool is_absolute_path(const std::string& value) {
@@ -36,6 +36,23 @@ bool is_directory(const std::string& path) {
 
 bool is_executable_file(const std::string& path) {
     return is_regular_file(path) && access(path.c_str(), X_OK) == 0;
+}
+
+bool valid_environment_name(const std::string& name) {
+    if (name.empty() || has_embedded_nul(name)) {
+        return false;
+    }
+    const auto first = static_cast<unsigned char>(name.front());
+    if (!(std::isalpha(first) != 0 || name.front() == '_')) {
+        return false;
+    }
+    for (const char character : name) {
+        const auto value = static_cast<unsigned char>(character);
+        if (!(std::isalnum(value) != 0 || character == '_')) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace
@@ -72,6 +89,14 @@ Box64LaunchResult launch_box64(const Box64LaunchConfig& config) {
         return result;
     }
 
+    for (const auto& variable : config.environment_overrides) {
+        if (!valid_environment_name(variable.name) ||
+            has_embedded_nul(variable.value)) {
+            result.error = LaunchError::InvalidArgument;
+            return result;
+        }
+    }
+
     std::vector<std::string> arguments;
     arguments.reserve(config.game_arguments.size() + 3U);
     arguments.emplace_back(config.box64_path);
@@ -102,6 +127,11 @@ Box64LaunchResult launch_box64(const Box64LaunchConfig& config) {
     if (child == 0) {
         if (chdir(config.working_directory.c_str()) != 0) {
             _exit(126);
+        }
+        for (const auto& variable : config.environment_overrides) {
+            if (setenv(variable.name.c_str(), variable.value.c_str(), 1) != 0) {
+                _exit(125);
+            }
         }
         execv(config.box64_path.c_str(), argv.data());
         _exit(127);
