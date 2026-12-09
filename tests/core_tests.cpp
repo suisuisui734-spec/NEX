@@ -121,6 +121,50 @@ int main() {
     require(nex::build_compatibility_launch_plan(compatibility).error ==
                 nex::CompatibilityError::PrefixNotFound,
             "compatibility adapter rejects a missing prefix");
+
+    const char* c_game_arguments[] = {"--native-c-api-test"};
+    const char* c_environment_names[] = {"NEX_C_API_TEST"};
+    const char* c_environment_values[] = {"enabled"};
+    NexCompatibilityLaunchConfig c_launch_config{};
+    c_launch_config.runtime_kind = NEX_RUNTIME_WINE;
+    c_launch_config.prefix_architecture = NEX_PREFIX_WIN64;
+    c_launch_config.box64_path = "/bin/true";
+    c_launch_config.wine_binary_path = "/bin/true";
+    c_launch_config.prefix_path = "/tmp";
+    c_launch_config.windows_executable = "/bin/true";
+    c_launch_config.working_directory = "/tmp";
+    c_launch_config.game_arguments = c_game_arguments;
+    c_launch_config.game_argument_count = 1U;
+    c_launch_config.environment_names = c_environment_names;
+    c_launch_config.environment_values = c_environment_values;
+    c_launch_config.environment_count = 1U;
+    c_launch_config.disable_wine_debug = true;
+
+    unsigned int c_compatibility_error = 99U;
+    unsigned int c_launch_error = 99U;
+    int c_system_error = 99;
+    void* c_process = nex_compatibility_launch(
+        &c_launch_config, &c_compatibility_error, &c_launch_error, &c_system_error);
+    require(c_process != nullptr, "C ABI launches a compatibility process");
+    require(c_compatibility_error == 0U && c_launch_error == 0U,
+            "C ABI reports successful launch status");
+
+    NexProcessResult c_process_result{-1, 0, 0};
+    const int c_wait_status = nex_process_wait(c_process, 2000U, &c_process_result);
+    require(c_wait_status == 1, "C ABI waits for compatibility process completion");
+    require(c_process_result.exit_code == 0,
+            "C ABI returns compatibility process exit code");
+    require(c_process_result.system_error == 0,
+            "C ABI process result has no system error");
+    nex_process_destroy(c_process);
+
+    c_launch_config.prefix_path = "/nex-prefix-that-does-not-exist";
+    c_process = nex_compatibility_launch(
+        &c_launch_config, &c_compatibility_error, &c_launch_error, &c_system_error);
+    require(c_process == nullptr, "C ABI rejects missing Wine prefix");
+    require(c_compatibility_error ==
+                static_cast<unsigned int>(nex::CompatibilityError::PrefixNotFound),
+            "C ABI reports missing prefix error");
 #endif
 
     void* graphics = nex_graphics_probe_create();
