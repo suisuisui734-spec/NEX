@@ -109,7 +109,7 @@ python tools/runtime_pack.py verify \
 - Maximum compressed archive size: 2 GiB.
 - Maximum expanded payload size: 3 GiB.
 - Maximum individual payload size: 1 GiB (link payloads are capped at 4 KiB).
-- Maximum manifest size: 256 KiB.
+- Maximum manifest size: 8 MiB; the manifest is serialized as compact UTF-8 JSON to fit full rootfs and Wine file inventories.
 - Required components: PRoot, rootfs, Box64 and Wine.
 - Install destination: app-private storage.
 - Not implemented: signed runtime catalog, download/update manager, prefix creation/repair, full Steam/Proton bootstrap, DXVK/VKD3D integration or Mali game validation.
