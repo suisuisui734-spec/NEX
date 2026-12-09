@@ -34,7 +34,7 @@ The rootfs component declares `filesystem_format: "nex-fs-objects-v1"`. Box64 an
 
 The \`NEX Linux glibc RootFS ARM64\` workflow creates a timestamp-pinned Debian Bookworm ARM64/glibc rootfs as a deterministic \`.tar.zst\`. It is a bootstrap input for the \`rootfs/\` directory described above, not a complete .nexpak or installable runtime pack.
 
-The artifact includes an exact package inventory, SHA-256 manifest and archive digest. CI executes the guest shell and dynamic loader on a native ARM64 runner, checks the AArch64 ELF interpreter, omits only the standard guest `/dev` character devices covered by NEX's Android `/dev` bind mount, and rejects all other unsupported special filesystem objects. The pinned Box64 build is published as a separate rootfs overlay by the `NEX Box64 Linux ARM64 glibc` workflow. Wine is not included yet.
+The base artifact includes an exact package inventory, SHA-256 manifest and archive digest. CI executes the guest shell and dynamic loader on a native ARM64 runner, checks the AArch64 ELF interpreter, omits only the standard guest `/dev` character devices covered by NEX's Android `/dev` bind mount, and rejects all other unsupported special filesystem objects. This bootstrap archive intentionally does not contain Box64 or Wine. Box64 is built as a separate rootfs overlay by `NEX Box64 Linux ARM64 glibc`; Wine 11 WoW64 is built as a separate x86_64 guest overlay by `NEX Runtime Integration`.
 
 ## Box64 Linux/glibc ARM64 overlay
 
@@ -45,7 +45,13 @@ The artifact contains a rootfs overlay:
 - `rootfs/etc/box64.box64rc`
 - `rootfs/usr/lib/box64-x86_64-linux-gnu/` (upstream guest support libraries)
 
-It deliberately does not include the upstream binfmt_misc registration file because the NEX PRoot adapter launches Box64 explicitly with an argv array. This overlay is not a full runtime pack; Wine, the merged rootfs and on-device execution remain outstanding.
+It deliberately does not include the upstream binfmt_misc registration file because the NEX PRoot adapter launches Box64 explicitly with an argv array. This is only the Box64 component overlay. The runtime integration workflow separately builds Wine 11 WoW64, merges Box64 into the ARM64/glibc rootfs, and then assembles the Runtime Pack.
+## Runtime integration validation
+
+The `NEX Runtime Integration` workflow runs only after a successful pinned Box64 build. Each job checks out the exact triggering commit SHA so its source and downloaded artifacts cannot drift across commits. Before the Wine compile, CI runs `bash -n` against every shell build script, compiles the Python tools, and executes the Runtime Pack contract tests.
+
+The integration job verifies the SHA-256 files for the Box64, rootfs, Wine and PRoot artifacts before extraction. On a native ARM64 runner it composes the complete guest rootfs and attempts to execute `box64 /opt/wine/bin/wine --version` inside that rootfs. Only after that smoke test does it build and verify the `.nexpak`. Passing this workflow proves the specific CI build and package checks; it does not prove Android-device launch or game compatibility.
+
 ## Filesystem object model
 
 Every object record contains:

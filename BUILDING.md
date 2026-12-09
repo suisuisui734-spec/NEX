@@ -55,4 +55,6 @@ python tools/runtime_pack.py verify \
 
 The Android app asks for the same trusted digest before import. Do not distribute a package built from placeholder revisions or unverified binaries.
 
-Current limitation: the packer/installer reject symlinks and do not preserve ownership or special filesystem entries. A normal Linux rootfs commonly depends on symbolic links, so this builder does not yet produce a complete production rootfs package. A safe archive/restore layer and Android PRoot execution bridge must land before game launch can be enabled.
+Current format v2 supports regular files, directories, symbolic links, hardlinks and POSIX permission bits. Rootfs symlink targets are checked so they cannot climb outside the guest filesystem; the Python builder and Android installer apply the same rule. The manifest is compact UTF-8 JSON with an 8 MiB limit. Owner/group IDs, device nodes, FIFOs, sockets, capabilities and extended attributes are not represented; unsupported special filesystem objects are rejected.
+
+The Android PRoot launch bridge and Runtime Pack importer are implemented, but a complete package is only considered ready after the `NEX Runtime Integration` workflow has built all pinned components, verified their digests, run the ARM64 Box64-to-Wine smoke test, assembled the `.nexpak` and passed package verification. Even then, physical-device game execution, graphics, audio/input and performance still require separate testing.

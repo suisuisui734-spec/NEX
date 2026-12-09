@@ -61,9 +61,9 @@ NEX now builds the pinned upstream Box64 revision as a Linux/glibc ARM64 guest c
 The downloadable artifact is a rootfs overlay with the Box64 executable, upstream Box64 configuration and upstream x86_64 guest support libraries. It is not an Android/Bionic executable, not an independently installable APK component, and not a complete `.nexpak`. Wine is still not bundled. The `NEX Box64 Linux ARM64 glibc` workflow publishes the component and its ABI diagnostics.
 ## Wine 11 WoW64 and runtime integration
 
-NEX pins Wine 11.0 stable and builds the x86_64 Linux guest with `--enable-archs=i386,x86_64` on Debian Bookworm amd64. The `NEX Runtime Integration` workflow combines it with the Bookworm ARM64/glibc rootfs, pinned Box64, and Android/Bionic PRoot, then creates a Runtime Pack v2 `.nexpak` only after component and archive validation.
+NEX pins Wine 11.0 stable and builds the x86_64 Linux guest with `--enable-archs=i386,x86_64` on Debian Bookworm amd64. The `NEX Runtime Integration` workflow checks all build scripts before compilation, verifies the PRoot/Box64/Wine artifact checksums, composes the Bookworm ARM64/glibc rootfs, and assembles Runtime Pack v2 on an ARM64 runner. The integration job also attempts a real `box64 /opt/wine/bin/wine --version` smoke test inside the composed rootfs before publishing the `.nexpak` artifact.
 
-Wine entrypoint: `rootfs/opt/wine/bin/wine`. A verified `.nexpak` is a distributable runtime candidate, not proof of a successful game launch. Physical Android execution, the Mali graphics bridge, DXVK/VKD3D, display/input/audio integration and performance benchmarks remain separate validation work. See `docs/WINE_RUNTIME.md`.
+Wine entrypoint: `rootfs/opt/wine/bin/wine`. A CI-verified `.nexpak` is a runtime candidate, not proof of a successful game launch. Physical Android execution, the Mali graphics bridge, DXVK/VKD3D, display/input/audio integration and performance benchmarks remain separate validation work. See `docs/WINE_RUNTIME.md`.
 ## Not yet implemented
 
 - A complete production Linux/glibc rootfs with Box64 and Wine integrated and verified together.
