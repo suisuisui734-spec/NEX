@@ -1,0 +1,14 @@
+{
+  "format": "nex-box64-source-lock",
+  "format_version": 1,
+  "repository": "https://github.com/ptitSeb/box64.git",
+  "commit": "3c3aa710ae1513dfb5fe51ab00b572cf26c10834",
+  "target": "generic-linux-arm64-glibc-inside-proot",
+  "cmake_options": [
+    "-D ARM_DYNAREC=ON",
+    "-D CMAKE_BUILD_TYPE=RelWithDebInfo"
+  ],
+  "required_abi_check": "AArch64 ELF; required GLIBC symbol versions must be satisfied by the rootfs",
+  "status": "pinned-for-next-stage; not built or bundled in this milestone",
+  "upstream_compile_guide": "https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md"
+}

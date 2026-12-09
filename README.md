@@ -46,6 +46,14 @@ gradle --no-daemon :android-app:assembleDebug
 
 GitHub Actions uploads the ARM64 debug APK and the standalone native core artifact. Release signing is not configured.
 
+## Linux/glibc guest rootfs bootstrap (0.11.0-dev)
+
+NEX now has a Debian ARM64/glibc rootfs bootstrap stage pinned to Bookworm snapshot \`20261209T000000Z\`. It runs on a native ARM64 GitHub Actions runner, executes the guest shell and glibc loader, checks ELF64/AArch64 metadata and package architectures, and rejects unsupported special filesystem objects before producing a deterministic \`.tar.zst\` intermediate artifact.
+
+Only the generic Vulkan loader is included. Mesa, Turnip and a Mali vendor driver are excluded; a loader alone does not connect glibc software to Android's Mali userspace driver. The Box64 source revision for the next stage is recorded in \`tools/box64-source.lock.json\`.
+
+This is a Linux/glibc rootfs base, **not** a complete \`.nexpak\`: Box64 and x86_64 Wine have not yet been built or included. See \`docs/GLIBC_ROOTFS.md\` and workflow \`NEX Linux glibc RootFS ARM64\`.
+
 ## Not yet implemented
 
 - A complete production Linux/glibc rootfs with a verified Box64 and Wine build.

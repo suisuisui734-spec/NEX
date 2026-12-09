@@ -1,0 +1,33 @@
+name: NEX Linux glibc RootFS ARM64
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-glibc-rootfs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rootfs build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap debian-archive-keyring zstd binutils
+      - name: Build and verify Debian ARM64/glibc rootfs
+        env:
+          NEX_ROOTFS_BUILD_DIR: ${{ github.workspace }}/build/nex-debian-bookworm-glibc-arm64
+        run: bash tools/build_glibc_rootfs.sh
+      - name: Upload glibc rootfs bootstrap artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-debian-bookworm-glibc-arm64
+          path: build/nex-debian-bookworm-glibc-arm64/
+          if-no-files-found: error
+          retention-days: 30

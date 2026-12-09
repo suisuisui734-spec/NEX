@@ -30,6 +30,12 @@ A pack has four required components:
 
 The rootfs component declares `filesystem_format: "nex-fs-objects-v1"`. Box64 and Wine metadata components contain empty `files` arrays and point to regular executable entries inside rootfs.
 
+## Intermediate Debian glibc rootfs artifact
+
+The \`NEX Linux glibc RootFS ARM64\` workflow creates a timestamp-pinned Debian Bookworm ARM64/glibc rootfs as a deterministic \`.tar.zst\`. It is a bootstrap input for the \`rootfs/\` directory described above, not a complete .nexpak or installable runtime pack.
+
+The artifact includes an exact package inventory, SHA-256 manifest and archive digest. CI executes the guest shell and dynamic loader on a native ARM64 runner, checks the AArch64 ELF interpreter and rejects unsupported special filesystem objects. Box64 and Wine are not included at this stage.
+
 ## Filesystem object model
 
 Every object record contains:

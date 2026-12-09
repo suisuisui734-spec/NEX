@@ -1,0 +1,52 @@
+{
+  "format": "nex-glibc-rootfs-lock",
+  "format_version": 1,
+  "distribution": "Debian",
+  "suite": "bookworm",
+  "architecture": "arm64",
+  "variant": "minbase",
+  "snapshot": "20261209T000000Z",
+  "mirror": "https://snapshot.debian.org/archive/debian/20261209T000000Z",
+  "components": [
+    "main"
+  ],
+  "packages": [
+    "ca-certificates",
+    "libgcc-s1",
+    "libstdc++6",
+    "libunwind8",
+    "zlib1g",
+    "libzstd1",
+    "libx11-6",
+    "libxext6",
+    "libxrender1",
+    "libxfixes3",
+    "libxcursor1",
+    "libxi6",
+    "libxrandr2",
+    "libxinerama1",
+    "libxcomposite1",
+    "libxdamage1",
+    "libxss1",
+    "libasound2",
+    "libpulse0",
+    "libvulkan1"
+  ],
+  "filesystem_contract": "nex-fs-objects-v1",
+  "unsupported_filesystem_objects": [
+    "block-device",
+    "character-device",
+    "fifo",
+    "socket"
+  ],
+  "graphics": {
+    "vulkan_loader_package": "libvulkan1",
+    "mesa_driver_included": false,
+    "turnip_included": false,
+    "mali_vendor_driver_included": false
+  },
+  "notes": [
+    "Bookworm is a conservative glibc compatibility baseline for Android/Linux kernels.",
+    "This artifact is a glibc rootfs base only; Box64 and Wine remain separate build stages."
+  ]
+}
