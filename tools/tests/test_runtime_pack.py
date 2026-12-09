@@ -195,6 +195,20 @@ class RuntimePackTests(unittest.TestCase):
         result = verify_archive(self.package, digest)
         self.assertEqual(result["pack_id"], "nex-test-runtime")
 
+    def test_large_file_inventory_uses_compact_supported_manifest(self):
+        inventory = self.rootfs / "usr/share/nex-inventory"
+        inventory.mkdir(parents=True)
+        for index in range(2500):
+            (inventory / ("entry-%04d.dat" % index)).write_bytes(b"x")
+
+        digest = self.build()
+        with zipfile.ZipFile(self.package) as archive:
+            manifest_payload = archive.read("manifest.json")
+        self.assertGreater(len(manifest_payload), 256 * 1024)
+        self.assertLess(len(manifest_payload), 8 * 1024 * 1024)
+        result = verify_archive(self.package, digest)
+        self.assertGreaterEqual(result["filesystem_objects"], 2500)
+
     def test_rejects_special_files(self):
         fifo = self.rootfs / "unsupported.pipe"
         os.mkfifo(fifo)
