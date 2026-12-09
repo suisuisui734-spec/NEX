@@ -78,6 +78,15 @@ class RuntimePackTests(unittest.TestCase):
         self.assertEqual(result["pack_id"], "nex-test-runtime")
         self.assertEqual(result["files"], 2)
 
+    def test_builds_component_directory_trees(self):
+        for component in self.descriptor["components"]:
+            component["root"] = component["entrypoint"].rsplit("/", 2)[0]
+            component.pop("files")
+        self.descriptor_path.write_text(json.dumps(self.descriptor), encoding="utf-8")
+        digest = self.build()
+        result = verify_archive(self.package, digest)
+        self.assertEqual(result["files"], 2)
+
     def test_requires_out_of_band_archive_digest(self):
         self.build()
         with self.assertRaisesRegex(PackError, "trusted release digest"):
