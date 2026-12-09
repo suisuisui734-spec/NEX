@@ -1,30 +1,46 @@
 # NEX — Native Execution System
 
-NEX is an ARM64-first hybrid runtime foundation for Android. Its native C/C++ core is intended to orchestrate established upstream components for Windows compatibility (Wine/Proton), x86-64 execution translation (Box64), and graphics translation (DXVK/VKD3D-Proton).
+NEX is an ARM64-first hybrid runtime foundation for Android. Its native C/C++ core orchestrates established upstream components for Windows compatibility (Wine/Proton), x86-64 execution translation (Box64), and graphics translation (DXVK/VKD3D-Proton).
 
-## Current status
+## Current implementation
 
-The repository contains a portable C++20 runtime core, configuration validation, a C ABI, Box64 process adapter, initial Wine/Proton compatibility planning, an Android Vulkan physical-device probe, and an Android JNI application bridge. The `android-app` module is an ARM64-only integration smoke-test app that loads `libnex_android.so`, creates/starts/stops the native runtime, and displays a Vulkan device summary. It is not yet a complete game launcher or bundled Windows runtime.
+The repository contains:
+- C++20 runtime lifecycle core and validated configuration.
+- C ABI for runtime lifecycle, Vulkan probe, compatibility launch and process control.
+- Mali-aware Android Vulkan physical-device detection.
+- Box64 -> Wine ELF -> Windows executable process adapter using argv/execve (no shell).
+- Wine/Proton-Wine-binary compatibility planning and existing-prefix validation.
+- Android JNI facade and an ARM64 debug APK launcher interface with start/check/stop controls.
+- Host unit tests and Android ARM64/APK GitHub Actions workflows.
 
-## Android bridge
+The Android UI accepts explicit absolute paths and launches only when supplied runtime/game files pass path and permission checks. It does **not** bundle or download Box64/Wine/Proton, create a Wine prefix, import game folders, or bootstrap Steam's Proton launcher. The current Proton option means an explicitly supplied Wine ELF from a Proton distribution, not full Steam/Proton setup.
+
+## Android app
 
 - Java facade: `android-app/src/main/java/com/suisuisui/nex/NexBridge.java`.
-- JNI registration: `android/jni/nex_jni.cpp`.
-- Native shared library: `libnex_android.so`.
-- ABI: `arm64-v8a`.
-- Use `NexBridge.createRuntime()`, initialize/start/stop, and always call `destroyRuntime()` exactly once.
-- `graphicsSummary()` returns a JSON snapshot of Vulkan device information.
+- JNI implementation: `android/jni/nex_jni.cpp`.
+- Native library: `libnex_android.so`.
+- Target ABI: `arm64-v8a`.
+- Debug APK workflow: `NEX Android APK`.
 
-## Build debug APK
+The app's paths must be absolute and accessible to the app process. Android execution policy, binary ABI/linker dependencies, and file permissions must also permit execution. A desktop Linux Box64/Wine binary is not automatically an Android-compatible runtime. A device test with a specifically Android-compatible runtime pack is still required.
 
-Requires JDK 17, Android SDK, NDK 26.3.11579264, CMake 3.22.1, and Gradle 8.9.
+## Build
+
+Requirements: JDK 17, Android SDK, NDK 26.3.11579264, CMake 3.22.1 and Gradle 8.9.
 
 ```sh
 gradle --no-daemon :android-app:assembleDebug
 ```
 
-The `NEX Android APK` GitHub Actions workflow builds and uploads the debug APK. Release signing is not configured.
+GitHub Actions uploads the ARM64 debug APK and the standalone native core artifact. Release signing is not configured.
 
-## Compatibility limitations
+## Not yet implemented
 
-Wine/Proton and Box64 binaries are not bundled yet. Prefix creation, Steam's Proton launcher environment, game deployment, DXVK/VKD3D setup, and actual game testing remain later milestones. No FPS gain is claimed without device benchmarks.
+- Runtime pack download/import and checksum verification.
+- Wine prefix creation/repair.
+- Full Proton launcher environment and Steam integration.
+- Verified Android-compatible Box64/Wine binary pack.
+- DXVK/VKD3D setup and graphics surface/swapchain testing.
+- Real Windows game execution tests on Mali hardware.
+- FPS/frametime comparisons. No performance gain is claimed before measurement.
