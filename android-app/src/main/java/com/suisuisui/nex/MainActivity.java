@@ -12,6 +12,8 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+
 public final class MainActivity extends Activity {
     private long runtimeHandle = 0L;
     private long processHandle = 0L;
@@ -22,6 +24,7 @@ public final class MainActivity extends Activity {
     private EditText gamePath;
     private EditText workingDirectory;
     private EditText gameArguments;
+    private EditText environmentOverrides;
     private Spinner runtimeKind;
     private Spinner prefixArchitecture;
     private TextView statusView;
@@ -73,8 +76,8 @@ public final class MainActivity extends Activity {
         TextView explanation = new TextView(this);
         explanation.setText(
                 "ARM64 runtime bridge • Mali-first Vulkan detection\\n" +
-                "The launcher requires existing, app-accessible absolute paths. " +
-                "This APK does not include Box64/Wine binaries or create a Wine prefix."
+                "Provide existing app-accessible absolute paths. This APK does not " +
+                "include Box64/Wine binaries, install a runtime, or create a Wine prefix."
         );
         explanation.setTextSize(12.0f);
         explanation.setPadding(2, 8, 2, 10);
@@ -95,12 +98,15 @@ public final class MainActivity extends Activity {
         addLabel(content, "Game working directory");
         workingDirectory = addPathField(content, "/absolute/path/to/game-folder");
 
-        addLabel(content, "Runtime type");
+        addLabel(content, "Compatibility runtime");
         runtimeKind = new Spinner(this);
         runtimeKind.setAdapter(new ArrayAdapter<>(
                 this,
                 android.R.layout.simple_spinner_dropdown_item,
-                new String[] {"Wine ELF", "Proton distribution Wine ELF"}));
+                new String[] {
+                        "Wine ELF",
+                        "Proton distribution Wine ELF (manual environment)"
+                }));
         content.addView(runtimeKind);
 
         addLabel(content, "Wine prefix architecture");
@@ -120,6 +126,15 @@ public final class MainActivity extends Activity {
         gameArguments.setMaxLines(5);
         gameArguments.setHint("--example\\n-value");
         content.addView(gameArguments);
+
+        addLabel(content, "Extra environment (KEY=VALUE, one per line)");
+        environmentOverrides = new EditText(this);
+        environmentOverrides.setTextSize(13.0f);
+        environmentOverrides.setSingleLine(false);
+        environmentOverrides.setMinLines(2);
+        environmentOverrides.setMaxLines(5);
+        environmentOverrides.setHint("DXVK_ASYNC=1");
+        content.addView(environmentOverrides);
 
         Button launchButton = addButton(content, "Launch through NEX");
         Button pollButton = addButton(content, "Check process");
@@ -171,17 +186,35 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private String[] parseArguments() {
-        String text = gameArguments.getText().toString();
+    private String[] parseLines(EditText field) {
+        String text = field.getText().toString();
         if (text.trim().isEmpty()) return new String[0];
 
         String[] lines = text.split("\\r?\\n");
-        java.util.ArrayList<String> values = new java.util.ArrayList<>();
+        ArrayList<String> values = new ArrayList<>();
         for (String line : lines) {
             String value = line.trim();
             if (!value.isEmpty()) values.add(value);
         }
         return values.toArray(new String[0]);
+    }
+
+    private String[][] parseEnvironment() {
+        ArrayList<String> names = new ArrayList<>();
+        ArrayList<String> values = new ArrayList<>();
+        for (String line : parseLines(environmentOverrides)) {
+            int separator = line.indexOf('=');
+            if (separator <= 0) {
+                statusView.setText("Invalid environment entry: " + line);
+                return null;
+            }
+            names.add(line.substring(0, separator).trim());
+            values.add(line.substring(separator + 1));
+        }
+        return new String[][] {
+                names.toArray(new String[0]),
+                values.toArray(new String[0])
+        };
     }
 
     private void launchGame() {
@@ -194,6 +227,9 @@ public final class MainActivity extends Activity {
             return;
         }
 
+        String[][] environment = parseEnvironment();
+        if (environment == null) return;
+
         try {
             NexBridge.LaunchResult result = NexBridge.launchCompatibility(
                     box64Path.getText().toString().trim(),
@@ -201,9 +237,9 @@ public final class MainActivity extends Activity {
                     prefixPath.getText().toString().trim(),
                     gamePath.getText().toString().trim(),
                     workingDirectory.getText().toString().trim(),
-                    parseArguments(),
-                    new String[0],
-                    new String[0],
+                    parseLines(gameArguments),
+                    environment[0],
+                    environment[1],
                     runtimeKind.getSelectedItemPosition(),
                     prefixArchitecture.getSelectedItemPosition(),
                     true
@@ -215,7 +251,7 @@ public final class MainActivity extends Activity {
                         "Compatibility error: " + result.compatibilityError + "\\n" +
                         "Process error: " + result.launchError + "\\n" +
                         "System error: " + result.systemError + "\\n" +
-                        "Check that all paths are absolute, accessible, and executable."
+                        "Check absolute paths, access permissions, executable bits, and prefix."
                 );
                 return;
             }
