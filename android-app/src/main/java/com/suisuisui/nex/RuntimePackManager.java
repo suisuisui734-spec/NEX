@@ -51,15 +51,20 @@ public final class RuntimePackManager {
         public final String packId;
         public final String version;
         public final File directory;
+        public final File prootExecutable;
+        public final File rootfsDirectory;
         public final File box64Executable;
         public final File wineExecutable;
         public final int fileCount;
 
         private InstalledPack(String packId, String version, File directory,
+                              File prootExecutable, File rootfsDirectory,
                               File box64Executable, File wineExecutable, int fileCount) {
             this.packId = packId;
             this.version = version;
             this.directory = directory;
+            this.prootExecutable = prootExecutable;
+            this.rootfsDirectory = rootfsDirectory;
             this.box64Executable = box64Executable;
             this.wineExecutable = wineExecutable;
             this.fileCount = fileCount;
@@ -164,11 +169,19 @@ public final class RuntimePackManager {
                 }
                 extractAndVerify(zip, entries, pack, staging, rootPath);
 
+                Component proot = pack.components.get("proot");
                 Component box64 = pack.components.get("box64");
                 Component wine = pack.components.get("wine");
+                File prootFile = checkedChild(staging, proot.entrypoint);
+                File rootfsDirectory = checkedChild(staging, "rootfs");
                 File box64File = checkedChild(staging, box64.entrypoint);
                 File wineFile = checkedChild(staging, wine.entrypoint);
-                requireElfMachine(box64File, 183, "Box64 must be an AArch64 host executable.");
+                if (!rootfsDirectory.isDirectory()) {
+                    throw new IOException("Runtime pack has no extracted glibc rootfs directory.");
+                }
+                requireElfMachine(prootFile, 183, "PRoot must be an AArch64 Android executable.");
+                requireElfMachine(box64File, 183,
+                        "Box64 must be an AArch64 Linux/glibc executable inside the rootfs.");
                 requireElfMachine(wineFile, 62,
                         "Wine entrypoint must be an x86_64 guest ELF for Box64.");
 
@@ -178,6 +191,8 @@ public final class RuntimePackManager {
                 staging = null;
                 return new InstalledPack(
                         pack.id, pack.version, target,
+                        checkedChild(target, proot.entrypoint),
+                        checkedChild(target, "rootfs"),
                         checkedChild(target, box64.entrypoint),
                         checkedChild(target, wine.entrypoint),
                         pack.files.size());
@@ -244,8 +259,10 @@ public final class RuntimePackManager {
         JSONObject target = manifest.getJSONObject("target");
         if (!"android".equals(target.getString("os")) ||
                 !"arm64-v8a".equals(target.getString("abi")) ||
-                !"bionic".equals(target.getString("libc"))) {
-            throw new IOException("Runtime pack is not built for Android ARM64/Bionic.");
+                !"bionic".equals(target.getString("host_libc")) ||
+                !"glibc".equals(target.getString("runtime_libc"))) {
+            throw new IOException(
+                    "Runtime pack must use Android/Bionic PRoot with a separate glibc Linux rootfs.");
         }
         int minApi = target.getInt("min_api");
         if (minApi < 26 || minApi > Build.VERSION.SDK_INT) {
@@ -259,6 +276,8 @@ public final class RuntimePackManager {
         Map<String, Component> components = new HashMap<>();
         List<PackFile> allFiles = new ArrayList<>();
         Set<String> allowedIds = new HashSet<>();
+        allowedIds.add("proot");
+        allowedIds.add("rootfs");
         allowedIds.add("box64");
         allowedIds.add("wine");
         Set<String> paths = new HashSet<>();
@@ -273,12 +292,24 @@ public final class RuntimePackManager {
             String expectedKind;
             String expectedExecution;
             switch (id) {
-                case "box64":
-                    expectedKind = "box64";
-                    expectedExecution = "host-native";
+                case "proot":
+                    expectedKind = "proot-android";
+                    expectedExecution = "android-native";
                     if (!"arm64-v8a".equals(componentJson.optString("host_abi")) ||
                             !"bionic".equals(componentJson.optString("libc"))) {
-                        throw new IOException("Box64 must target Android ARM64/Bionic.");
+                        throw new IOException("PRoot must target Android ARM64/Bionic.");
+                    }
+                    break;
+                case "rootfs":
+                    expectedKind = "linux-glibc-rootfs";
+                    expectedExecution = "rootfs-data";
+                    break;
+                case "box64":
+                    expectedKind = "box64";
+                    expectedExecution = "proot-host";
+                    if (!"aarch64-linux-gnu".equals(componentJson.optString("host_abi")) ||
+                            !"glibc".equals(componentJson.optString("libc"))) {
+                        throw new IOException("Box64 must be an AArch64 glibc binary inside PRoot.");
                     }
                     break;
                 case "wine":
@@ -337,17 +368,21 @@ public final class RuntimePackManager {
                     break;
                 }
             }
-            if (("box64".equals(id) || "wine".equals(id)) && !entrypointExecutable) {
+            if (("proot".equals(id) || "box64".equals(id) || "wine".equals(id)) &&
+                    !entrypointExecutable) {
                 throw new IOException("Runtime entrypoint must be listed as executable: " + id);
+            }
+            if (("box64".equals(id) || "wine".equals(id)) && !entrypoint.startsWith("rootfs/")) {
+                throw new IOException("Linux Box64 and Wine entrypoints must live inside rootfs/.");
             }
             components.put(id, new Component(id, entrypoint, componentFiles));
         }
 
-        Component box64 = components.get("box64");
-        Component wine = components.get("wine");
-        if (box64 == null || wine == null ||
+        if (components.get("proot") == null || components.get("rootfs") == null ||
+                components.get("box64") == null || components.get("wine") == null ||
+                !isRequired(manifest, "proot") || !isRequired(manifest, "rootfs") ||
                 !isRequired(manifest, "box64") || !isRequired(manifest, "wine")) {
-            throw new IOException("A runtime pack must require both Box64 and Wine.");
+            throw new IOException("A runtime pack must require PRoot, rootfs, Box64 and Wine.");
         }
         return new Pack(packId, version, allFiles, components);
     }
