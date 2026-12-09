@@ -1,61 +1,65 @@
 # NEX — Native Execution System
 
-NEX is an ARM64-first hybrid runtime foundation for Android. Its native C/C++ core orchestrates established upstream components for Windows compatibility (Wine/Proton), x86-64 execution translation (Box64), and graphics translation (DXVK/VKD3D-Proton).
+NEX is an ARM64-first Android runtime orchestration project with a Mali-first graphics policy. Its Windows compatibility path is based on established components rather than claiming that Wine or Box64 makes a Windows game native.
 
 ## Current implementation
 
 The repository contains:
 - C++20 runtime lifecycle core and validated configuration.
-- C ABI for runtime lifecycle, Vulkan probe, compatibility launch and process control.
+- C ABI for lifecycle, Vulkan probing, diagnostics and process control.
 - Mali-aware Android Vulkan physical-device detection.
-- Box64 -> Wine ELF -> Windows executable process adapter using argv/execve (no shell).
-- Wine/Proton-Wine-binary compatibility planning and existing-prefix validation.
-- Android JNI facade and an ARM64 debug APK launcher interface with start/check/stop controls.
-- Host unit tests and Android ARM64/APK GitHub Actions workflows.
+- Host-side Box64 -> Wine ELF -> Windows executable process adapter, using argv/execve without shell interpolation.
+- Wine/Proton-Wine-binary launch planning and existing-prefix validation for the host adapter.
+- Android JNI facade and ARM64 debug APK.
+- .nexpak builder/verifier, Android private-storage importer, archive SHA-256 checks, per-file hashes and ELF machine validation.
+- GitHub Actions for host tests, Android ARM64 compilation, APK packaging and Runtime Pack contract tests.
 
-The Android UI accepts explicit absolute paths and launches only when supplied runtime/game files pass path and permission checks. It does **not** bundle or download Box64/Wine/Proton, create a Wine prefix, import game folders, or bootstrap Steam's Proton launcher. The current Proton option means an explicitly supplied Wine ELF from a Proton distribution, not full Steam/Proton setup.
+## Android execution architecture
+
+The intended Linux game-runtime path is:
+
+Android ARM64/Bionic app -> PRoot (Android/Bionic) -> AArch64 Linux/glibc rootfs -> Box64 -> x86_64 Wine -> Windows game.
+
+This distinction matters: the official Box64 compile guide labels native Termux builds experimental and says they do not run Linux binaries. It documents a separate ARM64 build configuration for CHRoot/PRoot environments. See the [Box64 compile guide](https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md#for-termux) and [upstream maintainer discussion](https://github.com/ptitSeb/box64/discussions/752).
+
+The Android app's Runtime Pack importer expects PRoot as the native executable, a separate Linux/glibc rootfs, Box64 inside that rootfs, and x86_64 Wine inside that rootfs. The old direct Box64->Wine process adapter is host-only; Android calls are rejected and the app's game-launch controls remain disabled until the PRoot process bridge is implemented.
 
 ## Android app
 
-- Java facade: `android-app/src/main/java/com/suisuisui/nex/NexBridge.java`.
-- JNI implementation: `android/jni/nex_jni.cpp`.
-- Native library: `libnex_android.so`.
-- Target ABI: `arm64-v8a`.
-- Debug APK workflow: `NEX Android APK`.
+- Java facade: android-app/src/main/java/com/suisuisui/nex/NexBridge.java
+- Runtime pack installer: android-app/src/main/java/com/suisuisui/nex/RuntimePackManager.java
+- JNI implementation: android/jni/nex_jni.cpp
+- Native library: libnex_android.so
+- Target ABI: arm64-v8a
+- Debug APK workflow: NEX Android APK
 
-The app's paths must be absolute and accessible to the app process. Android execution policy, binary ABI/linker dependencies, and file permissions must also permit execution. A desktop Linux Box64/Wine binary is not automatically an Android-compatible runtime. A device test with a specifically Android-compatible runtime pack is still required.
+The app imports a package from a user-selected document and installs it into app-private storage only after verifying the independently supplied archive SHA-256, manifest, file hashes, target metadata and entrypoint ELF machine types. Import success does not prove that every Linux shared library, syscall, PRoot bind mount, graphics path or game is compatible.
 
 ## Build
 
 Requirements: JDK 17, Android SDK, NDK 26.3.11579264, CMake 3.22.1 and Gradle 8.9.
 
-```sh
+~~~sh
 gradle --no-daemon :android-app:assembleDebug
-```
+~~~
 
 GitHub Actions uploads the ARM64 debug APK and the standalone native core artifact. Release signing is not configured.
 
 ## Not yet implemented
 
-- Runtime pack download/import and checksum verification.
-- Wine prefix creation/repair.
-- Full Proton launcher environment and Steam integration.
-- Verified Android-compatible Box64/Wine binary pack.
-- DXVK/VKD3D setup and graphics surface/swapchain testing.
-- Real Windows game execution tests on Mali hardware.
-- FPS/frametime comparisons. No performance gain is claimed before measurement.
+- PRoot-based Android process execution and bind-mount orchestration.
+- Safe preservation and restoration of Linux rootfs symlinks and special metadata.
+- A complete, reproducible PRoot + glibc rootfs + Box64 + Wine runtime pack.
+- Signed runtime catalog and runtime download/update manager.
+- Wine prefix creation/repair and full Proton/Steam environment.
+- DXVK/VKD3D activation, graphics surface/swapchain path and Mali-specific game validation.
+- Real Windows game execution tests on an Android device.
+- FPS/frametime/thermal comparisons. No performance gain is claimed before measurement.
 
+## Runtime Pack milestone (0.8.0)
 
-## Runtime Pack milestone (0.7.0)
+Format v1 now rejects the misleading Bionic-Box64-plus-Linux-Wine layout. It requires four roles: Android/Bionic PRoot, a Linux/glibc rootfs, a Box64 AArch64/glibc entrypoint in that rootfs, and an x86_64 Linux Wine entrypoint in the same rootfs. The app verifies and installs these files but intentionally does not launch a game yet.
 
-The Android app now has a .nexpak import flow and a private-storage installer. It requires an archive SHA-256 obtained separately from a trusted release, checks Android arm64-v8a/Bionic pack metadata, validates the Box64 AArch64 and Wine x86-64 ELF entrypoints, verifies every declared file hash, rejects path traversal/duplicate/undeclared ZIP entries, and extracts to a staging directory before publishing the installed version.
+The current builder/importer accepts regular files only. Because a normal Linux rootfs uses symbolic links, this stage is a packaging contract and installer foundation—not a complete distributable runtime. No production .nexpak or runtime binary payload is published yet.
 
-The first pack contract deliberately includes only:
-- **Box64:** native AArch64 Android/Bionic host executable and its declared host files.
-- **Wine:** x86-64 Linux GNU guest runtime launched through Box64.
-
-The app stores the verified entrypoint paths and fills the launch fields after import. A matching ELF header and checksums do not prove that all dynamic libraries, syscalls, Android linker behavior, SELinux policy or the target device are compatible.
-
-Pack specification and builder: [docs/RUNTIME_PACK_FORMAT.md](docs/RUNTIME_PACK_FORMAT.md), [tools/runtime_pack.py](tools/runtime_pack.py). Runtime pack contract tests run in the NEX Runtime Pack Validation workflow.
-
-No distributable runtime pack is published by this milestone. NEX still needs a reproducible upstream-pinned Box64 Android/Bionic build, a matching x86-64 Wine guest runtime with all libraries, and device-level launch verification. The app does not download these components or create Wine prefixes. DXVK/VKD3D integration and Mali game testing remain future work.
+Pack specification and builder: docs/RUNTIME_PACK_FORMAT.md, tools/runtime_pack.py, tools/runtime-pack-descriptor.example.json. Runtime pack contract tests run in the NEX Runtime Pack Validation workflow.
