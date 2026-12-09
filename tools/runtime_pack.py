@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 FORMAT = "nex-runtime-pack"
 FORMAT_VERSION = 2
 MAX_FILE_BYTES = 1_073_741_824
+MAX_ARCHIVE_BYTES = 2_147_483_648
 MAX_TOTAL_BYTES = 3_221_225_472
 MAX_LINK_BYTES = 4096
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -338,6 +339,8 @@ def verify_archive(package: Path, expected_sha256: str) -> dict:
     expected = expected_sha256.lower()
     if not SHA256_RE.fullmatch(expected):
         raise PackError("an out-of-band 64-character SHA-256 digest is required")
+    if package.stat().st_size > MAX_ARCHIVE_BYTES:
+        raise PackError("runtime pack archive exceeds the 2 GiB safety limit")
     actual_archive_hash = sha256_file(package)
     if actual_archive_hash != expected:
         raise PackError("archive SHA-256 does not match the trusted release digest")

@@ -89,6 +89,24 @@ class RuntimePackTests(unittest.TestCase):
         self.assertEqual(result["pack_id"], "nex-test-runtime")
         self.assertGreaterEqual(result["filesystem_objects"], 8)
 
+    def test_regular_file_and_directory_modes_are_preserved(self):
+        os.chmod(self.rootfs / "usr/lib", 0o750)
+        os.chmod(self.rootfs / "usr/lib/libc.so.6", 0o640)
+        digest = self.build()
+        with zipfile.ZipFile(self.package) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        objects = {
+            item["path"]: item
+            for component in manifest["components"]
+            for item in component["files"]
+        }
+        self.assertEqual(objects["rootfs/usr/lib"]["mode"], 0o750)
+        regular = next(
+            item for item in objects.values()
+            if item["type"] == "regular" and item["path"].startswith("rootfs/usr/lib/")
+        )
+        self.assertEqual(regular["mode"], 0o640)
+
     def test_symlink_target_is_preserved_as_metadata(self):
         digest = self.build()
         with zipfile.ZipFile(self.package) as archive:
