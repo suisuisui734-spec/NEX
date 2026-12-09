@@ -77,7 +77,7 @@ The following is a structural example. Replace the version labels and file list 
 }
 ~~~
 
-This is a pack-builder descriptor. tools/runtime_pack.py build reads the source paths beneath a staging root and generates size_bytes and sha256 for every file. Those generated fields are required in the final archive manifest.
+This is a pack-builder descriptor. tools/runtime_pack.py build reads the source paths beneath a staging root and generates size_bytes and sha256 for every file. Those generated fields are required in the final archive manifest. For large runtime trees, a component may use a root directory instead of a files array; the builder recursively includes regular files under that directory, preserves executable-bit metadata, and marks the declared entrypoint executable. See tools/runtime-pack-descriptor.example.json.
 
 Format version 1 accepts only the required Box64 and Wine components. DXVK and VKD3D-Proton are intentionally not accepted yet: the graphics integration and device validation must exist before those payloads can be activated.
 
