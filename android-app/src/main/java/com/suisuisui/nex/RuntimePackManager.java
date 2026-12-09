@@ -338,13 +338,18 @@ public final class RuntimePackManager {
                     !("box64".equals(id) || "wine".equals(id))) {
                 throw new IOException("Runtime component has no files: " + id);
             }
+            if (("box64".equals(id) || "wine".equals(id)) && filesJson.length() != 0) {
+                throw new IOException("Box64 and Wine metadata must reference files owned by rootfs.");
+            }
             List<PackFile> componentFiles = new ArrayList<>();
             for (int j = 0; j < filesJson.length(); j++) {
                 JSONObject fileJson = filesJson.getJSONObject(j);
                 String path = validateRelativePath(fileJson.getString("path"));
-                if (("rootfs".equals(id) || "box64".equals(id) || "wine".equals(id)) &&
-                        !path.startsWith("rootfs/")) {
-                    throw new IOException("Linux rootfs, Box64 and Wine files must live under rootfs/.");
+                if ("rootfs".equals(id) && !path.startsWith("rootfs/")) {
+                    throw new IOException("Linux rootfs files must live under rootfs/.");
+                }
+                if ("proot".equals(id) && path.startsWith("rootfs/")) {
+                    throw new IOException("PRoot host files must stay outside rootfs/.");
                 }
                 if ("manifest.json".equals(path) || !paths.add(path)) {
                     throw new IOException("Duplicate or reserved runtime pack path: " + path);
