@@ -82,7 +82,7 @@ download_verified "$PROOT_URL" "$WORK_DIR/downloads/$PROOT_ARCHIVE" "$PROOT_SHA2
 unzip -q "$WORK_DIR/downloads/$PROOT_ARCHIVE" -d "$WORK_DIR/src"
 PROOT_SRC="$WORK_DIR/src/proot-$PROOT_VERSION"
 PATCH_FILE="$ROOT_DIR/patches/proot-ashmem-string-include.patch"
-PATCH_SHA256="391d11658f7d5e81a959cb816c4b915e39f5f56655d343a9408eec8029004c5e"
+PATCH_SHA256="cffeac3b74ad39fccf7cb586b2d97573d7a74227b273ec3dc48ad2e71f1b6573"
 echo "[NEX] Verifying local Android source patch"
 printf '%s  %s\n' "$PATCH_SHA256" "$PATCH_FILE" | sha256sum --check
 echo "[NEX] Applying Android ashmem header patch"
