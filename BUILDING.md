@@ -7,28 +7,36 @@
 - Android NDK r26 or newer for ARM64 cross-compilation
 
 ## Host build and tests
-```sh
+~~~sh
 cmake -S . -B build -G Ninja -DNEX_BUILD_TESTS=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
-```
+~~~
 
 ## Android ARM64 core library
-```sh
+~~~sh
 cmake -S . -B build-android -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 \
   -DNEX_BUILD_TESTS=OFF
 cmake --build build-android
-```
+~~~
 
-This initial milestone produces a portable native core library, not a complete APK. Wine, Proton, Box64, DXVK, and VKD3D-Proton are not bundled yet.
-
+This builds the NEX native library and Android APK integration. The Android game-launch bridge is intentionally disabled until PRoot process execution and Linux rootfs path binding are implemented.
 
 ## Building a Runtime Pack
-The app does not ship arbitrary runtime binaries. Prepare a staging directory containing a Box64 build for Android ARM64/Bionic and a complete x86-64 Wine guest distribution with the libraries it requires. Then update the descriptor template with exact immutable source revisions and the actual Wine build identifier.
 
-The descriptor can point each component at a directory in the staging root. The pack builder recursively includes regular files, computes their size and SHA-256, creates the ZIP archive, reopens it and verifies the ABI of both entrypoints.
+The package format models an Android/Bionic host with a separate Linux/glibc rootfs:
+
+- PRoot is a native Android ARM64/Bionic executable in components/proot.
+- The complete AArch64 Linux/glibc rootfs is staged in rootfs.
+- Box64 is built as an AArch64 Linux/glibc executable inside rootfs, not as a native Termux executable.
+- Wine is a compatible x86_64 Linux guest distribution inside the same rootfs.
+
+The official Box64 compile guide warns that its native Termux build is experimental and will not run Linux binaries; it documents the ARM64 build mode for CHRoot/PRoot separately:
+https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md#for-termux
+
+The descriptor at tools/runtime-pack-descriptor.example.json uses the whole rootfs directory for the rootfs component. The Box64 and Wine component records are metadata-only entrypoint references. The pack builder scans regular files, preserves executable mode, hashes each file and validates the three ELF entrypoints.
 
 ~~~sh
 python tools/runtime_pack.py build \
@@ -37,4 +45,14 @@ python tools/runtime_pack.py build \
   --output ./nex-runtime-arm64.nexpak
 ~~~
 
-Publish the generated archive SHA-256 separately in trusted release metadata. The Android app requires that exact digest during import. Never distribute a production pack with placeholder versions or unverified binaries.
+Verify a published archive against its out-of-band digest:
+
+~~~sh
+python tools/runtime_pack.py verify \
+  --package ./nex-runtime-arm64.nexpak \
+  --expected-sha256 <trusted-release-sha256>
+~~~
+
+The Android app asks for the same trusted digest before import. Do not distribute a package built from placeholder revisions or unverified binaries.
+
+Current limitation: the packer/installer reject symlinks and do not preserve ownership or special filesystem entries. A normal Linux rootfs commonly depends on symbolic links, so this builder does not yet produce a complete production rootfs package. A safe archive/restore layer and Android PRoot execution bridge must land before game launch can be enabled.
