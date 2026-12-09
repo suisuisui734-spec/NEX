@@ -24,8 +24,15 @@ TALLOC_SHA256="912afa237510ae542a7733998eb18a12bcda35ab6729c8e2ddb43e8d0ebab007"
 
 ANDROID_API_LEVEL="26"
 BUILD_JOBS="2"
+ANDROID_APP_ID="com.suisuisui.nex"
 if [ -n "$NEX_ANDROID_API_LEVEL" ]; then ANDROID_API_LEVEL="$NEX_ANDROID_API_LEVEL"; fi
 if [ -n "$NEX_BUILD_JOBS" ]; then BUILD_JOBS="$NEX_BUILD_JOBS"; fi
+if [ -n "$NEX_ANDROID_APP_ID" ]; then ANDROID_APP_ID="$NEX_ANDROID_APP_ID"; fi
+if ! python3 -c 'import re,sys; sys.exit(0 if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+", sys.argv[1]) else 1)' "$ANDROID_APP_ID"; then
+    echo "NEX_ANDROID_APP_ID is not a valid Android application id." >&2
+    exit 2
+fi
+APP_PRIVATE_TMPDIR="/data/user/0/$ANDROID_APP_ID/cache/"
 
 NDK_ROOT="$ANDROID_NDK_HOME"
 if [ -z "$NDK_ROOT" ]; then NDK_ROOT="$ANDROID_NDK_ROOT"; fi
@@ -134,6 +141,9 @@ ANSWERS
 )
 
 echo "[NEX] Cross-building static libandroid-shmem for Android API $ANDROID_API_LEVEL"
+# Bionic's NDK paths.h does not define _PATH_TMP. Use the NEX app's private
+# cache directory; /data/local/tmp is not writable by an ordinary app UID.
+export CPPFLAGS="-D_PATH_TMP=\\\"$APP_PRIVATE_TMPDIR\\\""
 (
     cd "$SHMEM_SRC"
     make CC="$CC" AR="$AR" libandroid-shmem.a
@@ -147,7 +157,7 @@ rm -f "$PREFIX"/lib/libtalloc.so* "$PREFIX"/lib/libandroid-shmem.so*
 
 echo "[NEX] Building Termux Android/Bionic PRoot"
 unset PROOT_UNBUNDLE_LOADER || true
-export CPPFLAGS="-D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DARG_MAX=131072 -DVERSION=\\\"$PROOT_VERSION-nex\\\" -I$PREFIX/include"
+export CPPFLAGS="-D_PATH_TMP=\\\"$APP_PRIVATE_TMPDIR\\\" -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE -DARG_MAX=131072 -DVERSION=\\\"$PROOT_VERSION-nex\\\" -I$PREFIX/include"
 export CFLAGS="-O2 -Wall -Wextra -fPIC"
 export LDFLAGS="-L$PREFIX/lib -Wl,--start-group -ltalloc -landroid-shmem -landroid -llog -Wl,--end-group"
 

@@ -5,7 +5,9 @@
     "os": "android",
     "abi": "arm64-v8a",
     "libc": "bionic",
-    "min_api": 26
+    "min_api": 26,
+    "application_id": "com.suisuisui.nex",
+    "private_tmpdir": "/data/user/0/com.suisuisui.nex/cache/"
   },
   "sources": [
     {
