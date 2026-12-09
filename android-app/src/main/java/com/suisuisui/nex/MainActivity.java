@@ -18,7 +18,7 @@ public final class MainActivity extends Activity {
         statusView.setTextSize(15.0f);
         statusView.setPadding(28, 36, 28, 36);
         statusView.setGravity(Gravity.START);
-        statusView.setText("NEX Native Bridge\\nInitializing...");
+        statusView.setText("NEX Native Bridge\nInitializing...");
 
         ScrollView container = new ScrollView(this);
         container.addView(statusView);
@@ -52,18 +52,18 @@ public final class MainActivity extends Activity {
             String gpu = NexBridge.graphicsSummary();
 
             statusView.setText(
-                    "NEX Android Bridge\\n\\n" +
-                    "Native library: loaded\\n" +
-                    "Runtime initialized: yes\\n" +
-                    "Runtime started: " + started + "\\n" +
-                    "Runtime state: " + state + "\\n\\n" +
-                    "Vulkan device summary:\\n" + gpu
+                    "NEX Android Bridge\n\n" +
+                    "Native library: loaded\n" +
+                    "Runtime initialized: yes\n" +
+                    "Runtime started: " + started + "\n" +
+                    "Runtime state: " + state + "\n\n" +
+                    "Vulkan device summary:\n" + gpu
             );
         } catch (UnsatisfiedLinkError error) {
-            statusView.setText("NEX native library could not be loaded:\\n" +
+            statusView.setText("NEX native library could not be loaded:\n" +
                     error.getMessage());
         } catch (RuntimeException error) {
-            statusView.setText("NEX initialization error:\\n" + error.getMessage());
+            statusView.setText("NEX initialization error:\n" + error.getMessage());
         }
     }
 
