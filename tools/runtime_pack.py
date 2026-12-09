@@ -23,6 +23,7 @@ MAX_FILE_BYTES = 1_073_741_824
 MAX_ARCHIVE_BYTES = 2_147_483_648
 MAX_TOTAL_BYTES = 3_221_225_472
 MAX_LINK_BYTES = 4096
+MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
