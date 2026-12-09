@@ -27,6 +27,7 @@ enum class CompatibilityError : std::uint8_t {
     GameExecutableNotFound,
     WorkingDirectoryNotFound,
     InvalidEnvironment,
+    UnsupportedExecutionModel,
 };
 
 struct CompatibilityConfig {
