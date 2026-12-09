@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(NEX VERSION 0.2.0 LANGUAGES C CXX)
+project(NEX VERSION 0.3.0 LANGUAGES C CXX)
 
 option(NEX_BUILD_TESTS "Build NEX native unit tests" ON)
 
@@ -8,6 +8,7 @@ add_library(nex_core STATIC
   src/core/config.cpp
   src/core/c_api.cpp
   src/graphics/vulkan_probe.cpp
+  src/execution/box64_adapter.cpp
 )
 add_library(NEX::Core ALIAS nex_core)
 
