@@ -120,6 +120,8 @@ class RuntimePackTests(unittest.TestCase):
     def test_requires_out_of_band_archive_digest(self):
         self.build()
         with self.assertRaisesRegex(PackError, "out-of-band"):
+            verify_archive(self.package, "not-a-sha256")
+        with self.assertRaisesRegex(PackError, "archive SHA-256"):
             verify_archive(self.package, "0" * 64)
 
     def test_rejects_path_traversal(self):
