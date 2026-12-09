@@ -4,7 +4,7 @@ NEX is an ARM64-first hybrid runtime foundation for Android. Its native C/C++ co
 
 ## Current status
 
-**Foundation and graphics-probe milestone in progress.** The repository contains a portable C++20 runtime lifecycle core, configuration validation, a C ABI, host unit tests, host CI, and an Android-only Vulkan physical-device probe. The probe identifies GPU vendors (including ARM Mali), Vulkan/driver versions, device-local memory heaps, and selected optional features. It is not yet a complete Android application, production Windows runtime, or installable APK. No FPS improvement is claimed until reproducible device benchmarks support it.
+**Native core, graphics probe, and Box64 process-adapter milestones implemented.** The repository contains a portable C++20 runtime lifecycle core, configuration validation, a C ABI, host unit tests, host CI, an Android-only Vulkan physical-device probe, and a POSIX process adapter that launches a supplied Box64 binary with supplied Wine/game paths. It is not yet a complete Android application, bundled Windows runtime, or installable APK. No FPS improvement is claimed until reproducible device benchmarks support it.
 
 ## Design targets
 
@@ -14,6 +14,10 @@ NEX is an ARM64-first hybrid runtime foundation for Android. Its native C/C++ co
 - Upstream-first compatibility components with pinned versions, commits, and license notices.
 - Measured frame-time, CPU/GPU, memory, shader-stutter, and thermal telemetry.
 - Stable interfaces between the native core and future Android/JNI integration.
+
+## Box64 process adapter
+
+The adapter validates paths and launches `Box64 → Wine → Windows executable` without shell command construction. Box64 and Wine binaries must be supplied by the runtime packager; this repository does not yet bundle them or configure Wine prefixes.
 
 ## Build and test
 
