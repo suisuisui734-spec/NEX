@@ -26,7 +26,7 @@
       "version": "replace-with-pinned-rootfs-release",
       "required": true,
       "execution": "rootfs-data",
-      "root": "rootfs/lib"
+      "root": "rootfs"
     },
     {
       "id": "box64",
@@ -46,8 +46,8 @@
       "required": true,
       "execution": "box64-guest",
       "guest_abi": "x86_64-linux-gnu",
-      "root": "rootfs/opt/wine/bin",
-      "entrypoint": "rootfs/opt/wine/bin/wine64"
+      "entrypoint": "rootfs/opt/wine/bin/wine64",
+      "files": []
     }
   ]
 }
