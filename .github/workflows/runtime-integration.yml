@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
       - name: Install rootfs build tools
         run: |
           sudo apt-get update
@@ -57,8 +59,17 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - name: Validate Wine build script syntax
-        run: bash -n tools/build_wine_x86_64.sh
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Validate all build tooling before expensive compilation
+        run: |
+          set -euo pipefail
+          for script in tools/*.sh; do
+            echo "Checking ${script}"
+            bash -n "${script}"
+          done
+          python3 -m compileall -q tools
+          PYTHONPATH=tools python3 -m unittest discover -s tools/tests -v
       - name: Build Wine 11 WoW64 in Debian Bookworm amd64
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
@@ -94,6 +105,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
       - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v4
         with:
@@ -122,6 +135,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
       - name: Download composed runtime components
         uses: actions/download-artifact@v4
         with:
@@ -137,10 +152,16 @@ jobs:
           ROOTFS_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-rootfs-bookworm-box64-arm64"
           WINE_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-wine-11-wow64-x86_64"
           PROOT_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-proot-android-arm64"
+          test -s "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst.sha256"
+          test -s "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst.sha256"
+          test -s "$PROOT_ART/SHA256SUMS"
+          (cd "$ROOTFS_ART" && sha256sum --check nex-rootfs-bookworm-box64-arm64.tar.zst.sha256)
+          (cd "$WINE_ART" && sha256sum --check nex-wine-11-wow64-x86_64.tar.zst.sha256)
+          (cd "$PROOT_ART" && sha256sum --check SHA256SUMS)
           mkdir -p "$STAGE/components/proot"
           cp -a "$PROOT_ART/." "$STAGE/components/proot/"
-          tar --zstd -xf "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst" -C "$STAGE"
-          tar --zstd -xf "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst" -C "$STAGE"
+          tar --zstd --no-same-owner -xf "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst" -C "$STAGE"
+          tar --zstd --no-same-owner -xf "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst" -C "$STAGE"
           test -x "$STAGE/components/proot/bin/proot"
           test -x "$STAGE/rootfs/usr/local/bin/box64"
           test -x "$STAGE/rootfs/opt/wine/bin/wine"
