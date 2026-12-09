@@ -58,7 +58,7 @@ public final class NexBridge {
     }
 
     public static final class ProcessStatus {
-        /** 1 = completed, 0 = running or timeout, -1 = error. */
+        /** 1 = completed, 0 = running or timed out, -1 = error. */
         public final int status;
         public final int exitCode;
         public final int terminationSignal;
