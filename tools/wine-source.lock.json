@@ -1,0 +1,18 @@
+{
+  "format": "nex-wine-source-lock",
+  "format_version": 1,
+  "version": "11.0",
+  "url": "https://dl.winehq.org/wine/source/11.0/wine-11.0.tar.xz",
+  "sha256": "c07a6857933c1fc60dff5448d79f39c92481c1e9db5aa628db9d0358446e0701",
+  "source_date": "2026-01-13",
+  "target": "x86_64-linux-gnu",
+  "build_environment": "Debian 12 Bookworm amd64, glibc 2.36",
+  "configure": "--enable-archs=i386,x86_64",
+  "wow64_architectures": [
+    "i386",
+    "x86_64"
+  ],
+  "entrypoint": "rootfs/opt/wine/bin/wine",
+  "required_glibc_abi_max": "2.36",
+  "status": "source-pinned; build and runtime overlay validation in NEX Runtime Integration workflow"
+}

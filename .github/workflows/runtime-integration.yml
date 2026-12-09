@@ -1,0 +1,197 @@
+name: NEX Runtime Integration
+
+on:
+  workflow_run:
+    workflows: ["NEX Box64 Linux ARM64 glibc"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  rootfs-box64:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rootfs build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap debian-archive-keyring zstd binutils
+      - name: Download verified Box64 component from the triggering workflow
+        uses: actions/download-artifact@v4
+        with:
+          name: nex-box64-linux-arm64-glibc
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: build/box64-artifact
+      - name: Build base Debian ARM64/glibc rootfs
+        env:
+          NEX_ROOTFS_BUILD_DIR: ${{ github.workspace }}/build/nex-debian-bookworm-glibc-arm64
+        run: bash tools/build_glibc_rootfs.sh
+      - name: Merge Box64 and smoke-test inside the composed rootfs
+        env:
+          NEX_ROOTFS_BASE_DIR: ${{ github.workspace }}/build/nex-debian-bookworm-glibc-arm64
+          NEX_BOX64_ARTIFACT_DIR: ${{ github.workspace }}/build/box64-artifact
+          NEX_COMPOSED_ROOTFS_DIR: ${{ github.workspace }}/build/nex-rootfs-box64-arm64
+        run: sudo --preserve-env=NEX_ROOTFS_BASE_DIR,NEX_BOX64_ARTIFACT_DIR,NEX_COMPOSED_ROOTFS_DIR bash tools/compose_glibc_rootfs.sh
+      - name: Upload composed Debian/Box64 rootfs
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-rootfs-bookworm-box64-arm64
+          path: |
+            build/nex-rootfs-box64-arm64/nex-rootfs-bookworm-box64-arm64.tar.zst
+            build/nex-rootfs-box64-arm64/nex-rootfs-bookworm-box64-arm64.tar.zst.sha256
+            build/nex-rootfs-box64-arm64/rootfs-box64-manifest.json
+            build/nex-rootfs-box64-arm64/box64-version-in-rootfs.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  wine-x86_64:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Wine 11 WoW64 in Debian Bookworm amd64
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+        run: |
+          docker run --rm --platform linux/amd64 \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env NEX_WINE_BUILD_DIR=/workspace/build/nex-wine-11-wow64-x86_64 \
+            --env NEX_BUILD_JOBS=2 \
+            debian:bookworm-slim \
+            sh -lc 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash build-essential gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 flex bison pkg-config python3 gettext gperf curl ca-certificates xz-utils zstd file binutils pax-utils libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev libgl-dev libglu1-mesa-dev libgnutls28-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev liblcms2-dev libldap2-dev libmpg123-dev libopenal-dev libpcap0.8-dev libpulse-dev libudev-dev libunwind-dev libvulkan-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev libxshmfence-dev libxxf86vm-dev libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-shm0-dev libxml2-dev libxslt1-dev libjpeg-dev libpng-dev libtiff-dev && bash tools/build_wine_x86_64.sh'
+      - name: Upload Wine 11 WoW64 guest overlay
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-wine-11-wow64-x86_64
+          path: |
+            build/nex-wine-11-wow64-x86_64/nex-wine-11-wow64-x86_64.tar.zst
+            build/nex-wine-11-wow64-x86_64/nex-wine-11-wow64-x86_64.tar.zst.sha256
+            build/nex-wine-11-wow64-x86_64/wine-component.json
+            build/nex-wine-11-wow64-x86_64/wine-version.txt
+            build/nex-wine-11-wow64-x86_64/wine-elf-header.txt
+            build/nex-wine-11-wow64-x86_64/wine-elf-program-headers.txt
+            build/nex-wine-11-wow64-x86_64/wine-elf-version-info.txt
+            build/nex-wine-11-wow64-x86_64/elf-dependencies.txt
+            build/nex-wine-11-wow64-x86_64/WINE-LICENSE.txt
+            build/nex-wine-11-wow64-x86_64/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  proot-android:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "ndk;26.3.11579264"
+      - name: Install archive tools
+        run: sudo apt-get update && sudo apt-get install -y zip unzip patch
+      - name: Build Android/Bionic PRoot from pinned source
+        env:
+          NEX_ANDROID_API_LEVEL: "26"
+          NEX_BUILD_JOBS: "2"
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          bash tools/build_proot_android.sh
+      - name: Upload PRoot host component
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-proot-android-arm64
+          path: build/proot-android-arm64/
+          if-no-files-found: error
+          retention-days: 30
+
+  assemble-nexpak:
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    needs: [rootfs-box64, wine-x86_64, proot-android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download composed runtime components
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nex-*
+          path: build/runtime-artifacts
+          merge-multiple: false
+      - name: Install pack assembly tools
+        run: sudo apt-get update && sudo apt-get install -y zstd python3
+      - name: Assemble and verify complete NEX Runtime Pack v2
+        run: |
+          set -euo pipefail
+          STAGE="$GITHUB_WORKSPACE/build/nex-runtime-staging"
+          ROOTFS_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-rootfs-bookworm-box64-arm64"
+          WINE_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-wine-11-wow64-x86_64"
+          PROOT_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-proot-android-arm64"
+          mkdir -p "$STAGE/components/proot"
+          cp -a "$PROOT_ART/." "$STAGE/components/proot/"
+          tar --zstd -xf "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst" -C "$STAGE"
+          tar --zstd -xf "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst" -C "$STAGE"
+          test -x "$STAGE/components/proot/bin/proot"
+          test -x "$STAGE/rootfs/usr/local/bin/box64"
+          test -x "$STAGE/rootfs/opt/wine/bin/wine"
+          python3 - "$STAGE/runtime-pack-descriptor.json" \
+            "$STAGE/components/proot/metadata.json" \
+            "$ROOTFS_ART/rootfs-box64-manifest.json" \
+            "$WINE_ART/wine-component.json" <<'PY'
+          import json,sys
+          descriptor_path,proot_path,rootfs_path,wine_path=sys.argv[1:]
+          with open(proot_path,encoding="utf-8") as f: proot=json.load(f)
+          with open(rootfs_path,encoding="utf-8") as f: rootfs=json.load(f)
+          with open(wine_path,encoding="utf-8") as f: wine=json.load(f)
+          descriptor={
+            "pack_id":"nex-android-arm64","version":"0.13.0",
+            "target":{"os":"android","abi":"arm64-v8a","host_libc":"bionic",
+                      "runtime_libc":"glibc","min_api":26},
+            "components":[
+              {"id":"proot","kind":"proot-android","version":proot["component_version"],
+               "required":True,"execution":"android-native","host_abi":"arm64-v8a",
+               "libc":"bionic","root":"components/proot",
+               "entrypoint":"components/proot/bin/proot"},
+              {"id":"rootfs","kind":"linux-glibc-rootfs","version":rootfs["version"],
+               "required":True,"execution":"rootfs-data","root":"rootfs"},
+              {"id":"box64","kind":"box64","version":"0.4.5","required":True,
+               "execution":"proot-host","host_abi":"aarch64-linux-gnu","libc":"glibc",
+               "entrypoint":"rootfs/usr/local/bin/box64","files":[]},
+              {"id":"wine","kind":"wine-wow64","version":wine["version"],"required":True,
+               "execution":"box64-guest","guest_abi":"x86_64-linux-gnu",
+               "entrypoint":"rootfs/opt/wine/bin/wine","files":[]}
+            ]
+          }
+          with open(descriptor_path,"w",encoding="utf-8",newline="\n") as f:
+              json.dump(descriptor,f,indent=2,sort_keys=True); f.write("\n")
+          PY
+          python3 tools/runtime_pack.py build \
+            --descriptor "$STAGE/runtime-pack-descriptor.json" \
+            --root "$STAGE" \
+            --output "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64.nexpak" \
+            | tee "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64-build-report.txt"
+          DIGEST="$(sha256sum "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64.nexpak" | awk '{print $1}')"
+          printf '%s  %s\n' "$DIGEST" "nex-android-arm64-wine11-wow64.nexpak" \
+            > "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64.nexpak.sha256"
+          python3 tools/runtime_pack.py verify \
+            --package "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64.nexpak" \
+            --expected-sha256 "$DIGEST"
+      - name: Upload complete runtime pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-android-arm64-wine11-wow64-nexpak
+          path: |
+            build/nex-android-arm64-wine11-wow64.nexpak
+            build/nex-android-arm64-wine11-wow64.nexpak.sha256
+            build/nex-android-arm64-wine11-wow64-build-report.txt
+            build/nex-runtime-staging/runtime-pack-descriptor.json
+          if-no-files-found: error
+          retention-days: 30
