@@ -50,16 +50,6 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def elf_machine(path: Path) -> int:
-    with path.open("rb") as stream:
-        header = stream.read(20)
-    if len(header) < 20 or header[:4] != b"\x7fELF":
-        raise PackError(f"entrypoint is not an ELF file: {path}")
-    if header[4] != 2 or header[5] != 1:
-        raise PackError(f"entrypoint must be 64-bit little-endian ELF: {path}")
-    return int.from_bytes(header[18:20], "little")
-
-
 def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
     if not isinstance(manifest, dict):
         raise PackError("manifest root must be an object")
@@ -82,6 +72,11 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
     min_api = target.get("min_api")
     if not isinstance(min_api, int) or isinstance(min_api, bool) or min_api < 26:
         raise PackError("min_api must be an integer >= 26")
+    max_api = target.get("max_api")
+    if max_api is not None and (
+        not isinstance(max_api, int) or isinstance(max_api, bool) or max_api < min_api
+    ):
+        raise PackError("max_api must be an integer >= min_api")
 
     components = manifest.get("components")
     if not isinstance(components, list):
@@ -147,10 +142,13 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
                 "executable": executable,
             })
 
-        entrypoint = safe_path(component.get("entrypoint"))
-        entrypoint_record = next((f for f in files if f.get("path") == entrypoint), None)
-        if entrypoint_record is None or entrypoint_record.get("executable") is not True:
-            raise PackError(f"component {component_id} entrypoint must be an executable file")
+        if component_id in ("box64", "wine"):
+            entrypoint = safe_path(component.get("entrypoint"))
+            entrypoint_record = next((f for f in files if f.get("path") == entrypoint), None)
+            if entrypoint_record is None or entrypoint_record.get("executable") is not True:
+                raise PackError(f"component {component_id} entrypoint must be an executable file")
+        elif "entrypoint" in component:
+            raise PackError(f"data-only component {component_id} must not define an entrypoint")
 
     if not {"box64", "wine"}.issubset(seen_ids):
         raise PackError("a runnable pack must contain both Box64 and Wine components")
@@ -211,18 +209,21 @@ def verify_archive(package: Path, expected_sha256: str) -> dict:
             info = entries.get(item["path"])
             if info is None or info.is_dir() or info.file_size != item["size_bytes"]:
                 raise PackError(f"missing file or size mismatch: {item['path']}")
-            digest = hashlib.sha256(archive.read(info)).hexdigest()
-            if digest != item["sha256"]:
+            digest = hashlib.sha256()
+            with archive.open(info, "r") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            if digest.hexdigest() != item["sha256"]:
                 raise PackError(f"file checksum mismatch: {item['path']}")
 
         component_map = {component["id"]: component for component in manifest["components"]}
         for component_id, expected_machine in (("box64", 183), ("wine", 62)):
-            component = component_map[component_id]
-            entrypoint = component["entrypoint"]
-            payload = archive.read(entries[entrypoint])
-            temp_path = None
-            actual_machine = int.from_bytes(payload[18:20], "little") if (
-                len(payload) >= 20 and payload[:4] == b"\x7fELF" and payload[4] == 2 and payload[5] == 1
+            entrypoint = component_map[component_id]["entrypoint"]
+            with archive.open(entries[entrypoint], "r") as stream:
+                header = stream.read(20)
+            actual_machine = int.from_bytes(header[18:20], "little") if (
+                len(header) >= 20 and header[:4] == b"\x7fELF" and
+                header[4] == 2 and header[5] == 1
             ) else -1
             if actual_machine != expected_machine:
                 expected_name = "AArch64" if expected_machine == 183 else "x86_64"
@@ -261,8 +262,13 @@ def build_archive(descriptor_path: Path, root: Path, output: Path) -> str:
     for component in components:
         if not isinstance(component, dict):
             raise PackError("descriptor component must be an object")
+        source_records = component.get("files")
+        if not isinstance(source_records, list):
+            raise PackError("descriptor component files must be an array")
         files_out = []
-        for source_record in component.get("files", []):
+        for source_record in source_records:
+            if not isinstance(source_record, dict):
+                raise PackError("descriptor file record must be an object")
             relative = safe_path(source_record.get("path"))
             source = root_resolved.joinpath(*PurePosixPath(relative).parts)
             resolved = source.resolve(strict=True)
@@ -293,10 +299,16 @@ def build_archive(descriptor_path: Path, root: Path, output: Path) -> str:
                 source = root_resolved.joinpath(*PurePosixPath(item["path"]).parts)
                 archive.write(source, item["path"])
         temp_output.replace(output)
+        digest = sha256_file(output)
+        verify_archive(output, digest)
+        return digest
+    except Exception:
+        if output.exists():
+            output.unlink()
+        raise
     finally:
         if temp_output.exists():
             temp_output.unlink()
-    return sha256_file(output)
 
 
 def main() -> int:
