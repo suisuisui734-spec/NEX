@@ -60,6 +60,15 @@ CompatibilityLaunchPlan build_compatibility_launch_plan(
     plan.runtime_kind = config.runtime_kind;
     plan.prefix_architecture = config.prefix_architecture;
 
+#if defined(__ANDROID__)
+    // Standard Linux Box64 and Wine binaries require a glibc Linux userspace.
+    // Android/Bionic cannot directly host that execution path; use the PRoot
+    // adapter once it is implemented instead of attempting an invalid execve.
+    (void)config;
+    plan.error = CompatibilityError::UnsupportedExecutionModel;
+    return plan;
+#endif
+
     if (!is_absolute_path(config.box64_path) ||
         !is_absolute_path(config.runtime_wine_binary_path) ||
         !is_absolute_path(config.prefix_path) ||
