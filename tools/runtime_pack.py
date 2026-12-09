@@ -20,7 +20,9 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
 COMPONENTS = {
-    "box64": ("box64", "host-native"),
+    "proot": ("proot-android", "android-native"),
+    "rootfs": ("linux-glibc-rootfs", "rootfs-data"),
+    "box64": ("box64", "proot-host"),
     "wine": ("wine-wow64", "box64-guest"),
 }
 
@@ -65,8 +67,8 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
         raise PackError("target must be an object")
     if target.get("os") != "android" or target.get("abi") != "arm64-v8a":
         raise PackError("runtime pack target must be Android arm64-v8a")
-    if target.get("libc") != "bionic":
-        raise PackError("host runtime must target Android Bionic")
+    if target.get("host_libc") != "bionic" or target.get("runtime_libc") != "glibc":
+        raise PackError("Android host must use Bionic with a separate Linux glibc rootfs")
     min_api = target.get("min_api")
     if not isinstance(min_api, int) or isinstance(min_api, bool) or min_api < 26:
         raise PackError("min_api must be an integer >= 26")
@@ -101,9 +103,12 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
         if not isinstance(component.get("required"), bool):
             raise PackError(f"component {component_id} required must be boolean")
 
-        if component_id == "box64":
+        if component_id == "proot":
             if component.get("host_abi") != "arm64-v8a" or component.get("libc") != "bionic":
-                raise PackError("Box64 must be built for Android arm64-v8a/Bionic")
+                raise PackError("PRoot launcher must be built for Android arm64-v8a/Bionic")
+        elif component_id == "box64":
+            if component.get("host_abi") != "aarch64-linux-gnu" or component.get("libc") != "glibc":
+                raise PackError("Box64 must be an AArch64 glibc Linux binary inside PRoot")
         elif component_id == "wine":
             if component.get("guest_abi") != "x86_64-linux-gnu":
                 raise PackError("Wine guest runtime must declare x86_64-linux-gnu")
@@ -140,20 +145,23 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
                 "executable": executable,
             })
 
-        if component_id in ("box64", "wine"):
+        if component_id in ("proot", "box64", "wine"):
             entrypoint = safe_path(component.get("entrypoint"))
             entrypoint_record = next((f for f in files if f.get("path") == entrypoint), None)
             if entrypoint_record is None or entrypoint_record.get("executable") is not True:
                 raise PackError(f"component {component_id} entrypoint must be an executable file")
+            if component_id in ("box64", "wine") and not entrypoint.startswith("rootfs/"):
+                raise PackError(f"{component_id} entrypoint must live inside rootfs/")
         elif "entrypoint" in component:
-            raise PackError(f"data-only component {component_id} must not define an entrypoint")
+            raise PackError(f"rootfs data component {component_id} must not define an entrypoint")
 
-    if not {"box64", "wine"}.issubset(seen_ids):
-        raise PackError("a runnable pack must contain both Box64 and Wine components")
-    if not any(component.get("id") == "box64" and component.get("required") for component in components):
-        raise PackError("Box64 must be marked required")
-    if not any(component.get("id") == "wine" and component.get("required") for component in components):
-        raise PackError("Wine must be marked required")
+    required_ids = {"proot", "rootfs", "box64", "wine"}
+    if not required_ids.issubset(seen_ids):
+        raise PackError("a runnable pack requires PRoot, Linux rootfs, Box64 and Wine")
+    for required_id in required_ids:
+        if not any(component.get("id") == required_id and component.get("required")
+                   for component in components):
+            raise PackError(f"{required_id} must be marked required")
     return manifest, flat_files
 
 
@@ -215,7 +223,7 @@ def verify_archive(package: Path, expected_sha256: str) -> dict:
                 raise PackError(f"file checksum mismatch: {item['path']}")
 
         component_map = {component["id"]: component for component in manifest["components"]}
-        for component_id, expected_machine in (("box64", 183), ("wine", 62)):
+        for component_id, expected_machine in (("proot", 183), ("box64", 183), ("wine", 62)):
             entrypoint = component_map[component_id]["entrypoint"]
             with archive.open(entries[entrypoint], "r") as stream:
                 header = stream.read(20)
