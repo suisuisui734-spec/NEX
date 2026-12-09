@@ -10,6 +10,7 @@
 #include <exception>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -103,6 +104,29 @@ void native_destroy_runtime(JNIEnv*, jclass, jlong handle) noexcept {
         reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle)));
 }
 
+std::string json_escape(const std::string& input) {
+    std::ostringstream output;
+    for (const unsigned char value : input) {
+        switch (value) {
+        case '"': output << "\\\""; break;
+        case '\\': output << "\\\\"; break;
+        case '\n': output << "\\n"; break;
+        case '\r': output << "\\r"; break;
+        case '\t': output << "\\t"; break;
+        default:
+            if (value < 0x20U) {
+                constexpr char hex[] = "0123456789abcdef";
+                output << "\\u00" << hex[(value >> 4U) & 0x0FU]
+                       << hex[value & 0x0FU];
+            } else {
+                output << static_cast<char>(value);
+            }
+            break;
+        }
+    }
+    return output.str();
+}
+
 jstring native_graphics_summary(JNIEnv* env, jclass) noexcept {
     try {
         const auto result = nex::probe_vulkan_devices();
@@ -114,7 +138,7 @@ jstring native_graphics_summary(JNIEnv* env, jclass) noexcept {
             if (index != 0U) json << ',';
             const auto& device = result.devices[index];
             json << "{"
-                 << "\"name\":\"" << device.name << "\","
+                 << "\"name\":\"" << json_escape(device.name) << "\",
                  << "\"vendor\":\"" << nex::gpu_vendor_name(device.vendor) << "\","
                  << "\"vendorId\":" << device.vendor_id << ','
                  << "\"deviceId\":" << device.device_id << ','
