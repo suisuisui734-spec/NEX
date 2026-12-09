@@ -32,6 +32,13 @@
       "license": "GPL-3.0"
     }
   ],
+  "local_patches": [
+    {
+      "file": "patches/proot-ashmem-string-include.patch",
+      "sha256": "391d11658f7d5e81a959cb816c4b915e39f5f56655d343a9408eec8029004c5e",
+      "reason": "Declare string.h for strcmp and memset in the Android ashmem_memfd extension"
+    }
+  ],
   "linkage": {
     "talloc": "static",
     "libandroid-shmem": "static",

@@ -22,7 +22,7 @@ jobs:
           packages: "ndk;26.3.11579264"
 
       - name: Install archive tools
-        run: sudo apt-get update && sudo apt-get install -y zip unzip
+        run: sudo apt-get update && sudo apt-get install -y zip unzip patch
 
       - name: Build pinned Android/Bionic PRoot
         env:
