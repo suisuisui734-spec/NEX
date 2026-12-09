@@ -2,6 +2,7 @@
 #ifndef __cplusplus
 #include <stdbool.h>
 #endif
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -35,6 +36,38 @@ typedef struct NexGraphicsDeviceInfo {
     bool supports_descriptor_indexing;
 } NexGraphicsDeviceInfo;
 
+typedef enum NexCompatibilityRuntimeKind {
+    NEX_RUNTIME_WINE = 0,
+    NEX_RUNTIME_PROTON_WINE_BINARY = 1
+} NexCompatibilityRuntimeKind;
+
+typedef enum NexPrefixArchitecture {
+    NEX_PREFIX_WIN32 = 0,
+    NEX_PREFIX_WIN64 = 1
+} NexPrefixArchitecture;
+
+typedef struct NexCompatibilityLaunchConfig {
+    unsigned int runtime_kind;
+    unsigned int prefix_architecture;
+    const char* box64_path;
+    const char* wine_binary_path;
+    const char* prefix_path;
+    const char* windows_executable;
+    const char* working_directory;
+    const char* const* game_arguments;
+    size_t game_argument_count;
+    const char* const* environment_names;
+    const char* const* environment_values;
+    size_t environment_count;
+    bool disable_wine_debug;
+} NexCompatibilityLaunchConfig;
+
+typedef struct NexProcessResult {
+    int exit_code;
+    int termination_signal;
+    int system_error;
+} NexProcessResult;
+
 void* nex_runtime_create(void);
 void nex_runtime_destroy(void* handle);
 int nex_runtime_initialize(void* handle, const NexRuntimeConfig* config);
@@ -51,6 +84,25 @@ int nex_graphics_device_get(
     void* handle,
     unsigned int index,
     NexGraphicsDeviceInfo* out_device);
+
+/* Launches Box64 -> supplied Wine ELF -> supplied Windows executable.
+ * Paths must be absolute and accessible to the app. Prefix must already exist.
+ * Returns an opaque process handle or NULL. Error outputs may be NULL.
+ */
+void* nex_compatibility_launch(
+    const NexCompatibilityLaunchConfig* config,
+    unsigned int* out_compatibility_error,
+    unsigned int* out_launch_error,
+    int* out_system_error);
+
+/* Poll/wait: 1 = completed, 0 = still running/timed out, -1 = error. */
+int nex_process_poll(void* process_handle, NexProcessResult* out_result);
+int nex_process_wait(
+    void* process_handle,
+    uint64_t timeout_ms,
+    NexProcessResult* out_result);
+int nex_process_terminate(void* process_handle);
+void nex_process_destroy(void* process_handle);
 
 #ifdef __cplusplus
 }
