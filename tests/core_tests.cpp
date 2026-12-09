@@ -1,4 +1,5 @@
 #include "nex/core/runtime.hpp"
+#include "nex/execution/box64_adapter.hpp"
 #include "nex/graphics/vulkan_probe.hpp"
 #include "nex/nex.h"
 #include <cstdlib>
@@ -42,6 +43,27 @@ int main() {
 #if !defined(__ANDROID__)
     require(nex::probe_vulkan_devices().status == nex::VulkanProbeStatus::UnsupportedPlatform,
             "host Vulkan probe reports unsupported platform");
+#endif
+
+    nex::Box64LaunchConfig invalid_launch{};
+    invalid_launch.box64_path = "box64";
+    require(nex::launch_box64(invalid_launch).error == nex::LaunchError::InvalidPath,
+            "Box64 launch rejects relative paths");
+
+#if defined(__linux__) || defined(__ANDROID__)
+    nex::Box64LaunchConfig test_launch{};
+    test_launch.box64_path = "/bin/true";
+    test_launch.wine_path = "/bin/true";
+    test_launch.windows_executable = "/bin/true";
+    test_launch.working_directory = "/tmp";
+    test_launch.game_arguments = {"argument with spaces", "--test"};
+    const auto launch_result = nex::launch_box64(test_launch);
+    require(launch_result.success(), "process adapter starts an argv-safe child");
+    auto process = launch_result.process;
+    const auto wait_result = nex::wait_for_process(process, 2000U);
+    require(wait_result.completed, "process adapter reaps completed child");
+    require(wait_result.exit_code == 0, "process adapter reports child exit code");
+    require(!process.valid(), "completed process handle is invalidated");
 #endif
 
     void* graphics = nex_graphics_probe_create();
