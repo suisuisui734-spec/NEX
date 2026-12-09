@@ -44,3 +44,18 @@ GitHub Actions uploads the ARM64 debug APK and the standalone native core artifa
 - DXVK/VKD3D setup and graphics surface/swapchain testing.
 - Real Windows game execution tests on Mali hardware.
 - FPS/frametime comparisons. No performance gain is claimed before measurement.
+
+
+## Runtime Pack milestone (0.7.0)
+
+The Android app now has a .nexpak import flow and a private-storage installer. It requires an archive SHA-256 obtained separately from a trusted release, checks Android arm64-v8a/Bionic pack metadata, validates the Box64 AArch64 and Wine x86-64 ELF entrypoints, verifies every declared file hash, rejects path traversal/duplicate/undeclared ZIP entries, and extracts to a staging directory before publishing the installed version.
+
+The first pack contract deliberately includes only:
+- **Box64:** native AArch64 Android/Bionic host executable and its declared host files.
+- **Wine:** x86-64 Linux GNU guest runtime launched through Box64.
+
+The app stores the verified entrypoint paths and fills the launch fields after import. A matching ELF header and checksums do not prove that all dynamic libraries, syscalls, Android linker behavior, SELinux policy or the target device are compatible.
+
+Pack specification and builder: [docs/RUNTIME_PACK_FORMAT.md](docs/RUNTIME_PACK_FORMAT.md), [tools/runtime_pack.py](tools/runtime_pack.py). Runtime pack contract tests run in the NEX Runtime Pack Validation workflow.
+
+No distributable runtime pack is published by this milestone. NEX still needs a reproducible upstream-pinned Box64 Android/Bionic build, a matching x86-64 Wine guest runtime with all libraries, and device-level launch verification. The app does not download these components or create Wine prefixes. DXVK/VKD3D integration and Mali game testing remain future work.
