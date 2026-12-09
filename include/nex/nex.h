@@ -68,6 +68,22 @@ typedef struct NexProcessResult {
     int system_error;
 } NexProcessResult;
 
+typedef struct NexProotLaunchConfig {
+    const char* proot_path;
+    const char* rootfs_path;
+    const char* box64_guest_path;
+    const char* wine_guest_path;
+    const char* prefix_path;
+    const char* windows_executable;
+    const char* working_directory;
+    unsigned int prefix_architecture;
+    const char* const* game_arguments;
+    size_t game_argument_count;
+    const char* const* environment_names;
+    const char* const* environment_values;
+    size_t environment_count;
+} NexProotLaunchConfig;
+
 void* nex_runtime_create(void);
 void nex_runtime_destroy(void* handle);
 int nex_runtime_initialize(void* handle, const NexRuntimeConfig* config);
@@ -92,6 +108,12 @@ int nex_graphics_device_get(
 void* nex_compatibility_launch(
     const NexCompatibilityLaunchConfig* config,
     unsigned int* out_compatibility_error,
+    unsigned int* out_launch_error,
+    int* out_system_error);
+
+/* Launch Android/Bionic PRoot -> Linux/glibc rootfs -> Box64 -> Wine. */
+void* nex_proot_launch(
+    const NexProotLaunchConfig* config,
     unsigned int* out_launch_error,
     int* out_system_error);
 

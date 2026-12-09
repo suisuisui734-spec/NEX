@@ -1,0 +1,281 @@
+#include "nex/execution/proot_adapter.hpp"
+
+#include <cerrno>
+#include <cctype>
+#include <cstdlib>
+#include <cstring>
+#include <limits.h>
+#include <string>
+#include <vector>
+
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
+
+namespace nex {
+namespace {
+
+bool has_nul(const std::string& value) {
+    return value.find('\0') != std::string::npos;
+}
+
+bool absolute_host_path(const std::string& value) {
+    return !value.empty() && value.front() == '/' && !has_nul(value);
+}
+
+bool valid_guest_path(const std::string& value) {
+    if (value.empty() || value.front() != '/' || has_nul(value) ||
+        value.find('\\') != std::string::npos) {
+        return false;
+    }
+    std::size_t start = 1U;
+    while (start <= value.size()) {
+        const auto end = value.find('/', start);
+        const auto segment = value.substr(
+            start, end == std::string::npos ? std::string::npos : end - start);
+        if (segment == "." || segment == "..") return false;
+        if (end == std::string::npos) break;
+        start = end + 1U;
+    }
+    return true;
+}
+
+bool is_directory(const std::string& path) {
+    struct stat metadata {};
+    return stat(path.c_str(), &metadata) == 0 && S_ISDIR(metadata.st_mode);
+}
+
+bool is_regular_file(const std::string& path) {
+    struct stat metadata {};
+    return stat(path.c_str(), &metadata) == 0 && S_ISREG(metadata.st_mode);
+}
+
+bool is_executable(const std::string& path) {
+    return is_regular_file(path) && access(path.c_str(), X_OK) == 0;
+}
+
+bool canonical_path(const std::string& input, std::string& output) {
+    char resolved[PATH_MAX] {};
+    if (realpath(input.c_str(), resolved) == nullptr) return false;
+    output.assign(resolved);
+    return true;
+}
+
+bool valid_environment_name(const std::string& name) {
+    if (name.empty() || has_nul(name)) return false;
+    const auto first = static_cast<unsigned char>(name.front());
+    if (std::isalpha(first) == 0 && name.front() != '_') return false;
+    for (const char value : name) {
+        const auto character = static_cast<unsigned char>(value);
+        if (std::isalnum(character) == 0 && value != '_') return false;
+    }
+    return true;
+}
+
+bool reserved_environment_name(const std::string& name) {
+    return name == "WINEPREFIX" || name == "WINEARCH" ||
+           name == "HOME" || name == "TMPDIR";
+}
+
+std::vector<std::string> merged_environment(
+    const std::vector<ProcessEnvironmentVariable>& overrides) {
+    std::vector<std::string> environment;
+    std::vector<bool> applied(overrides.size(), false);
+    for (char** current = environ; current != nullptr && *current != nullptr; ++current) {
+        const std::string entry(*current);
+        const auto separator = entry.find('=');
+        if (separator == std::string::npos) continue;
+        const auto key = entry.substr(0U, separator);
+        bool replaced = false;
+        for (std::size_t index = 0U; index < overrides.size(); ++index) {
+            if (overrides[index].name == key) {
+                environment.emplace_back(key + "=" + overrides[index].value);
+                applied[index] = true;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) environment.emplace_back(entry);
+    }
+    for (std::size_t index = 0U; index < overrides.size(); ++index) {
+        if (!applied[index]) {
+            environment.emplace_back(
+                overrides[index].name + "=" + overrides[index].value);
+        }
+    }
+    return environment;
+}
+
+} // namespace
+
+ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
+    ProotLaunchPlan plan{};
+
+    if (!absolute_host_path(config.proot_path) ||
+        !absolute_host_path(config.rootfs_path) ||
+        !absolute_host_path(config.prefix_path) ||
+        !absolute_host_path(config.windows_executable) ||
+        !absolute_host_path(config.working_directory) ||
+        !valid_guest_path(config.box64_guest_path) ||
+        !valid_guest_path(config.wine_guest_path)) {
+        plan.error = ProotLaunchError::InvalidPath;
+        return plan;
+    }
+
+    if (!is_executable(config.proot_path)) {
+        plan.error = ProotLaunchError::ProotNotExecutable;
+        return plan;
+    }
+    if (!is_directory(config.rootfs_path)) {
+        plan.error = ProotLaunchError::RootfsNotFound;
+        return plan;
+    }
+    if (!is_directory(config.prefix_path)) {
+        plan.error = ProotLaunchError::PrefixNotFound;
+        return plan;
+    }
+    if (!is_directory(config.working_directory)) {
+        plan.error = ProotLaunchError::WorkingDirectoryNotFound;
+        return plan;
+    }
+    if (!is_regular_file(config.windows_executable)) {
+        plan.error = ProotLaunchError::GameExecutableNotFound;
+        return plan;
+    }
+
+    std::string rootfs;
+    std::string prefix;
+    std::string game_directory;
+    std::string game_executable;
+    if (!canonical_path(config.rootfs_path, rootfs) ||
+        !canonical_path(config.prefix_path, prefix) ||
+        !canonical_path(config.working_directory, game_directory) ||
+        !canonical_path(config.windows_executable, game_executable)) {
+        plan.error = ProotLaunchError::InvalidPath;
+        return plan;
+    }
+
+    const auto separator = game_executable.find_last_of('/');
+    const std::string executable_directory =
+        separator == 0U ? "/" : game_executable.substr(0U, separator);
+    if (executable_directory != game_directory) {
+        plan.error = ProotLaunchError::GameExecutableNotFound;
+        return plan;
+    }
+
+    const std::string box64_host = rootfs + config.box64_guest_path;
+    const std::string wine_host = rootfs + config.wine_guest_path;
+    if (!is_executable(box64_host)) {
+        plan.error = ProotLaunchError::Box64NotFound;
+        return plan;
+    }
+    if (!is_executable(wine_host)) {
+        plan.error = ProotLaunchError::WineNotFound;
+        return plan;
+    }
+
+    for (std::size_t index = 0U; index < config.environment_overrides.size(); ++index) {
+        const auto& variable = config.environment_overrides[index];
+        if (!valid_environment_name(variable.name) ||
+            has_nul(variable.value) || reserved_environment_name(variable.name)) {
+            plan.error = ProotLaunchError::InvalidEnvironment;
+            return plan;
+        }
+        for (std::size_t previous = 0U; previous < index; ++previous) {
+            if (config.environment_overrides[previous].name == variable.name) {
+                plan.error = ProotLaunchError::InvalidEnvironment;
+                return plan;
+            }
+        }
+    }
+
+    plan.proot_path = config.proot_path;
+    plan.host_working_directory = game_directory;
+    plan.arguments = {
+        "-0",
+        "--kill-on-exit",
+        "-r", rootfs,
+        "-b", "/dev",
+        "-b", "/proc",
+        "-b", "/sys",
+        "-b", game_directory + ":/mnt/nex-game",
+        "-b", prefix + ":/mnt/nex-prefix",
+        "-w", "/mnt/nex-game",
+        config.box64_guest_path,
+        config.wine_guest_path,
+        "/mnt/nex-game/" + game_executable.substr(separator + 1U)
+    };
+    for (const auto& argument : config.game_arguments) {
+        if (has_nul(argument)) {
+            plan.error = ProotLaunchError::InvalidEnvironment;
+            plan.arguments.clear();
+            return plan;
+        }
+        plan.arguments.emplace_back(argument);
+    }
+
+    plan.environment_overrides = {
+        {"WINEPREFIX", "/mnt/nex-prefix"},
+        {"WINEARCH", config.prefix_architecture == PrefixArchitecture::Win32
+            ? "win32" : "win64"},
+        {"WINEDEBUG", "-all"},
+        {"HOME", "/root"},
+        {"TMPDIR", "/tmp"},
+        {"BOX64_NOBANNER", "1"}
+    };
+    for (const auto& variable : config.environment_overrides) {
+        if (variable.name == "WINEDEBUG" || variable.name == "BOX64_NOBANNER") {
+            plan.error = ProotLaunchError::InvalidEnvironment;
+            plan.arguments.clear();
+            plan.environment_overrides.clear();
+            return plan;
+        }
+        plan.environment_overrides.emplace_back(variable);
+    }
+    return plan;
+}
+
+ProotLaunchResult launch_proot(const ProotLaunchConfig& config) {
+    const auto plan = build_proot_launch_plan(config);
+    ProotLaunchResult result{};
+    if (!plan.valid()) {
+        result.error = plan.error;
+        return result;
+    }
+
+    std::vector<std::string> arguments;
+    arguments.reserve(plan.arguments.size() + 1U);
+    arguments.emplace_back(plan.proot_path);
+    arguments.insert(arguments.end(), plan.arguments.begin(), plan.arguments.end());
+
+    std::vector<char*> argv;
+    argv.reserve(arguments.size() + 1U);
+    for (auto& argument : arguments) argv.push_back(argument.data());
+    argv.push_back(nullptr);
+
+    auto environment = merged_environment(plan.environment_overrides);
+    std::vector<char*> envp;
+    envp.reserve(environment.size() + 1U);
+    for (auto& entry : environment) envp.push_back(entry.data());
+    envp.push_back(nullptr);
+
+    const pid_t child = fork();
+    if (child < 0) {
+        result.error = ProotLaunchError::ForkFailed;
+        result.system_error = errno;
+        return result;
+    }
+    if (child == 0) {
+        if (chdir(plan.host_working_directory.c_str()) != 0) _exit(126);
+        execve(plan.proot_path.c_str(), argv.data(), envp.data());
+        _exit(127);
+    }
+
+    result.process.pid = static_cast<int>(child);
+    return result;
+}
+
+} // namespace nex

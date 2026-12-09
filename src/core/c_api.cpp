@@ -1,6 +1,7 @@
 #include "nex/nex.h"
 #include "nex/core/runtime.hpp"
 #include "nex/execution/compatibility_adapter.hpp"
+#include "nex/execution/proot_adapter.hpp"
 #include "nex/graphics/vulkan_probe.hpp"
 
 #include <chrono>
@@ -299,6 +300,81 @@ void* nex_compatibility_launch(
         }
 
         process->process = launched.process_result.process;
+        return process;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+void* nex_proot_launch(
+    const NexProotLaunchConfig* config,
+    unsigned int* out_launch_error,
+    int* out_system_error) {
+    if (out_launch_error != nullptr) *out_launch_error = 0U;
+    if (out_system_error != nullptr) *out_system_error = 0;
+    if (config == nullptr ||
+        config->prefix_architecture > NEX_PREFIX_WIN64 ||
+        config->game_argument_count > kMaxGameArguments ||
+        config->environment_count > kMaxEnvironmentEntries ||
+        (config->game_argument_count > 0U && config->game_arguments == nullptr) ||
+        (config->environment_count > 0U &&
+         (config->environment_names == nullptr || config->environment_values == nullptr))) {
+        if (out_launch_error != nullptr) *out_launch_error = 1U;
+        return nullptr;
+    }
+
+    try {
+        nex::ProotLaunchConfig value{};
+        value.prefix_architecture = static_cast<nex::PrefixArchitecture>(
+            config->prefix_architecture);
+        if (!copy_c_string(config->proot_path, value.proot_path) ||
+            !copy_c_string(config->rootfs_path, value.rootfs_path) ||
+            !copy_c_string(config->box64_guest_path, value.box64_guest_path) ||
+            !copy_c_string(config->wine_guest_path, value.wine_guest_path) ||
+            !copy_c_string(config->prefix_path, value.prefix_path) ||
+            !copy_c_string(config->windows_executable, value.windows_executable) ||
+            !copy_c_string(config->working_directory, value.working_directory)) {
+            if (out_launch_error != nullptr) *out_launch_error = 1U;
+            return nullptr;
+        }
+
+        value.game_arguments.reserve(config->game_argument_count);
+        for (std::size_t index = 0U; index < config->game_argument_count; ++index) {
+            if (config->game_arguments[index] == nullptr ||
+                std::char_traits<char>::length(config->game_arguments[index]) > kMaxStringLength) {
+                if (out_launch_error != nullptr) *out_launch_error = 9U;
+                return nullptr;
+            }
+            value.game_arguments.emplace_back(config->game_arguments[index]);
+        }
+
+        value.environment_overrides.reserve(config->environment_count);
+        for (std::size_t index = 0U; index < config->environment_count; ++index) {
+            std::string name;
+            std::string variable_value;
+            if (!copy_c_string(config->environment_names[index], name) ||
+                config->environment_values[index] == nullptr ||
+                std::char_traits<char>::length(config->environment_values[index]) > kMaxStringLength) {
+                if (out_launch_error != nullptr) *out_launch_error = 9U;
+                return nullptr;
+            }
+            variable_value = config->environment_values[index];
+            value.environment_overrides.push_back(
+                nex::ProcessEnvironmentVariable{std::move(name), std::move(variable_value)});
+        }
+
+        auto* process = new (std::nothrow) NexProcessHandle{};
+        if (process == nullptr) return nullptr;
+        const auto launched = nex::launch_proot(value);
+        if (!launched.success()) {
+            if (out_launch_error != nullptr) {
+                *out_launch_error = static_cast<unsigned int>(launched.error);
+            }
+            if (out_system_error != nullptr) *out_system_error = launched.system_error;
+            delete process;
+            return nullptr;
+        }
+        process->process = launched.process;
         return process;
     } catch (...) {
         return nullptr;
