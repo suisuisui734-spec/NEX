@@ -1,0 +1,32 @@
+name: NEX Android ARM64 Build
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  android-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install NDK and CMake
+        run: sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+      - name: Configure ARM64
+        run: >
+          cmake -S . -B build-android -G Ninja
+          -DCMAKE_TOOLCHAIN_FILE="$ANDROID_SDK_ROOT/ndk/26.3.11579264/build/cmake/android.toolchain.cmake"
+          -DANDROID_ABI=arm64-v8a
+          -DANDROID_PLATFORM=android-26
+          -DNEX_BUILD_TESTS=OFF
+      - name: Build native core
+        run: cmake --build build-android --parallel 2
+      - name: Upload ARM64 library
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-core-android-arm64
+          path: build-android/libnex_core.a
+          if-no-files-found: error
