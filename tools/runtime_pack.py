@@ -90,7 +90,7 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
         if not isinstance(component, dict):
             raise PackError("component must be an object")
         component_id = component.get("id")
-        if component_id not in COMPONENTS or component_id in seen_ids:
+        if not isinstance(component_id, str) or component_id not in COMPONENTS or component_id in seen_ids:
             raise PackError(f"unsupported or duplicate component id: {component_id!r}")
         seen_ids.add(component_id)
         expected_kind, expected_execution = COMPONENTS[component_id]
@@ -164,21 +164,20 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
         elif "entrypoint" in component:
             raise PackError(f"rootfs data component {component_id} must not define an entrypoint")
 
-    files_by_path = {item["path"]: item for item in flat_files}
-    for component_id in ("box64", "wine"):
-        entrypoint = next(component["entrypoint"] for component in components
-                          if component["id"] == component_id)
-        entrypoint_record = files_by_path.get(entrypoint)
-        if entrypoint_record is None or entrypoint_record["executable"] is not True:
-            raise PackError(f"{component_id} entrypoint must be an executable file declared by rootfs")
-
     required_ids = {"proot", "rootfs", "box64", "wine"}
     if not required_ids.issubset(seen_ids):
         raise PackError("a runnable pack requires PRoot, Linux rootfs, Box64 and Wine")
+    component_map = {component["id"]: component for component in components}
     for required_id in required_ids:
-        if not any(component.get("id") == required_id and component.get("required")
-                   for component in components):
+        if component_map[required_id].get("required") is not True:
             raise PackError(f"{required_id} must be marked required")
+
+    files_by_path = {item["path"]: item for item in flat_files}
+    for component_id in ("box64", "wine"):
+        entrypoint = component_map[component_id]["entrypoint"]
+        entrypoint_record = files_by_path.get(entrypoint)
+        if entrypoint_record is None or entrypoint_record["executable"] is not True:
+            raise PackError(f"{component_id} entrypoint must be an executable file declared by rootfs")
     return manifest, flat_files
 
 
