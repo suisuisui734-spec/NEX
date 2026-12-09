@@ -1,6 +1,9 @@
 package com.suisuisui.nex;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -12,11 +15,18 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import java.io.File;
 import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    private static final int REQUEST_RUNTIME_PACK = 4102;
+    private static final String PREFS_RUNTIME = "nex_runtime_pack";
+
     private long runtimeHandle = 0L;
     private long processHandle = 0L;
+    private final ExecutorService runtimePackExecutor = Executors.newSingleThreadExecutor();
 
     private EditText box64Path;
     private EditText winePath;
@@ -25,9 +35,11 @@ public final class MainActivity extends Activity {
     private EditText workingDirectory;
     private EditText gameArguments;
     private EditText environmentOverrides;
+    private EditText packSha256;
     private Spinner runtimeKind;
     private Spinner prefixArchitecture;
     private TextView statusView;
+    private TextView packStatusView;
 
     private EditText addPathField(LinearLayout parent, String hint) {
         EditText field = new EditText(this);
@@ -75,19 +87,27 @@ public final class MainActivity extends Activity {
 
         TextView explanation = new TextView(this);
         explanation.setText(
-                "ARM64 runtime bridge • Mali-first Vulkan detection\\n" +
-                "Provide existing app-accessible absolute paths. This APK does not " +
-                "include Box64/Wine binaries, install a runtime, or create a Wine prefix."
+                "ARM64 runtime bridge • Mali-first Vulkan detection\n" +
+                "Import a trusted .nexpak runtime pack, then select an existing Wine prefix " +
+                "and game executable. Runtime binaries are not bundled in this APK."
         );
         explanation.setTextSize(12.0f);
         explanation.setPadding(2, 8, 2, 10);
         content.addView(explanation);
 
-        addLabel(content, "Box64 executable");
-        box64Path = addPathField(content, "/absolute/path/to/box64");
+        addLabel(content, "Runtime Pack — SHA-256 from trusted release");
+        packSha256 = addPathField(content, "64-character archive SHA-256");
+        Button installPackButton = addButton(content, "Import & verify Runtime Pack (.nexpak)");
+        packStatusView = addLabel(content, "No runtime pack imported in this session.");
+        installPackButton.setOnClickListener(view -> chooseRuntimePack());
 
-        addLabel(content, "Wine ELF binary");
-        winePath = addPathField(content, "/absolute/path/to/wine");
+        addLabel(content, "Box64 executable (filled after successful import)");
+        box64Path = addPathField(content, "/private/runtime/path/box64");
+
+        addLabel(content, "Wine x86_64 ELF (filled after successful import)");
+        winePath = addPathField(content, "/private/runtime/path/wine64");
+
+        restoreInstalledRuntimePaths();
 
         addLabel(content, "Existing Wine prefix");
         prefixPath = addPathField(content, "/absolute/path/to/prefix");
@@ -124,7 +144,7 @@ public final class MainActivity extends Activity {
         gameArguments.setSingleLine(false);
         gameArguments.setMinLines(2);
         gameArguments.setMaxLines(5);
-        gameArguments.setHint("--example\\n-value");
+        gameArguments.setHint("--example\n-value");
         content.addView(gameArguments);
 
         addLabel(content, "Extra environment (KEY=VALUE, one per line)");
@@ -157,6 +177,87 @@ public final class MainActivity extends Activity {
         initializeNex();
     }
 
+    private void restoreInstalledRuntimePaths() {
+        SharedPreferences preferences = getSharedPreferences(PREFS_RUNTIME, MODE_PRIVATE);
+        String box64 = preferences.getString("box64", "");
+        String wine = preferences.getString("wine", "");
+        if (isExecutableFile(box64) && isExecutableFile(wine)) {
+            box64Path.setText(box64);
+            winePath.setText(wine);
+        } else {
+            preferences.edit().clear().apply();
+        }
+    }
+
+    private boolean isExecutableFile(String path) {
+        if (path == null || path.isEmpty()) return false;
+        File file = new File(path);
+        return file.isFile() && file.canExecute();
+    }
+
+    private void chooseRuntimePack() {
+        String digest = packSha256.getText().toString().trim();
+        if (!digest.matches("(?i)[0-9a-f]{64}")) {
+            packStatusView.setText(
+                    "Paste the 64-character SHA-256 published separately with the trusted release.");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQUEST_RUNTIME_PACK);
+        } catch (RuntimeException error) {
+            packStatusView.setText("File picker unavailable: " + error.getMessage());
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_RUNTIME_PACK || resultCode != RESULT_OK ||
+                data == null || data.getData() == null) {
+            return;
+        }
+        installRuntimePack(data.getData());
+    }
+
+    private void installRuntimePack(Uri source) {
+        if (processHandle != 0L) {
+            packStatusView.setText("Stop the tracked process before replacing runtime files.");
+            return;
+        }
+        final String expectedDigest = packSha256.getText().toString().trim();
+        packStatusView.setText("Verifying archive digest, manifest, ABI and component files...");
+        runtimePackExecutor.execute(() -> {
+            try {
+                RuntimePackManager.InstalledPack pack = RuntimePackManager.install(
+                        getApplicationContext(), source, expectedDigest);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    box64Path.setText(pack.box64Executable.getAbsolutePath());
+                    winePath.setText(pack.wineExecutable.getAbsolutePath());
+                    getSharedPreferences(PREFS_RUNTIME, MODE_PRIVATE).edit()
+                            .putString("box64", pack.box64Executable.getAbsolutePath())
+                            .putString("wine", pack.wineExecutable.getAbsolutePath())
+                            .apply();
+                    packStatusView.setText(
+                            "Installed " + pack.packId + " v" + pack.version +
+                            " • " + pack.fileCount + " verified files\n" +
+                            "Box64: AArch64/Bionic\nWine: x86_64 guest ELF\n" +
+                            "Runtime files are in private app storage."
+                    );
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (!isFinishing()) {
+                        packStatusView.setText("Runtime pack rejected: " + error.getMessage());
+                    }
+                });
+            }
+        });
+    }
+
     private void initializeNex() {
         try {
             runtimeHandle = NexBridge.createRuntime();
@@ -174,15 +275,15 @@ public final class MainActivity extends Activity {
 
             boolean started = NexBridge.startRuntime(runtimeHandle);
             statusView.setText(
-                    "NEX runtime ready: " + started + "\\n" +
-                    "Runtime state: " + NexBridge.runtimeState(runtimeHandle) + "\\n" +
+                    "NEX runtime ready: " + started + "\n" +
+                    "Runtime state: " + NexBridge.runtimeState(runtimeHandle) + "\n" +
                     "Vulkan: " + NexBridge.graphicsSummary()
             );
         } catch (UnsatisfiedLinkError error) {
-            statusView.setText("NEX native library could not be loaded:\\n" +
+            statusView.setText("NEX native library could not be loaded:\n" +
                     error.getMessage());
         } catch (RuntimeException error) {
-            statusView.setText("NEX initialization error:\\n" + error.getMessage());
+            statusView.setText("NEX initialization error:\n" + error.getMessage());
         }
     }
 
@@ -227,13 +328,20 @@ public final class MainActivity extends Activity {
             return;
         }
 
+        String boxPath = box64Path.getText().toString().trim();
+        String wineBinary = winePath.getText().toString().trim();
+        if (!isExecutableFile(boxPath) || !isExecutableFile(wineBinary)) {
+            statusView.setText("Import a verified runtime pack and check its executable files.");
+            return;
+        }
+
         String[][] environment = parseEnvironment();
         if (environment == null) return;
 
         try {
             NexBridge.LaunchResult result = NexBridge.launchCompatibility(
-                    box64Path.getText().toString().trim(),
-                    winePath.getText().toString().trim(),
+                    boxPath,
+                    wineBinary,
                     prefixPath.getText().toString().trim(),
                     gamePath.getText().toString().trim(),
                     workingDirectory.getText().toString().trim(),
@@ -247,18 +355,18 @@ public final class MainActivity extends Activity {
 
             if (!result.success()) {
                 statusView.setText(
-                        "Launch rejected.\\n" +
-                        "Compatibility error: " + result.compatibilityError + "\\n" +
-                        "Process error: " + result.launchError + "\\n" +
-                        "System error: " + result.systemError + "\\n" +
-                        "Check absolute paths, access permissions, executable bits, and prefix."
+                        "Launch rejected.\n" +
+                        "Compatibility error: " + result.compatibilityError + "\n" +
+                        "Process error: " + result.launchError + "\n" +
+                        "System error: " + result.systemError + "\n" +
+                        "Check absolute paths, Android binary compatibility, permissions and prefix."
                 );
                 return;
             }
 
             processHandle = result.handle;
             statusView.setText("NEX started process. Handle: " + processHandle +
-                    "\\nUse Check process to inspect its status.");
+                    "\nUse Check process to inspect its status.");
         } catch (UnsatisfiedLinkError error) {
             statusView.setText("Native launch API unavailable: " + error.getMessage());
         } catch (RuntimeException error) {
@@ -277,8 +385,8 @@ public final class MainActivity extends Activity {
             statusView.setText("Game process is still running.");
         } else if (result.completed()) {
             statusView.setText(
-                    "Game process completed.\\nExit code: " + result.exitCode +
-                    "\\nTermination signal: " + result.terminationSignal
+                    "Game process completed.\nExit code: " + result.exitCode +
+                    "\nTermination signal: " + result.terminationSignal
             );
             releaseProcessHandle();
         } else {
@@ -315,6 +423,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         releaseProcessHandle();
+        runtimePackExecutor.shutdownNow();
         if (runtimeHandle != 0L) {
             if (NexBridge.runtimeState(runtimeHandle) == 2) {
                 NexBridge.stopRuntime(runtimeHandle);
