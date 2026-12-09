@@ -1,23 +1,43 @@
 {
   "pack_id": "nex-android-arm64",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "target": {
     "os": "android",
     "abi": "arm64-v8a",
-    "libc": "bionic",
+    "host_libc": "bionic",
+    "runtime_libc": "glibc",
     "min_api": 26
   },
   "components": [
+    {
+      "id": "proot",
+      "kind": "proot-android",
+      "version": "replace-with-pinned-proot-revision",
+      "required": true,
+      "execution": "android-native",
+      "host_abi": "arm64-v8a",
+      "libc": "bionic",
+      "root": "components/proot",
+      "entrypoint": "components/proot/bin/proot"
+    },
+    {
+      "id": "rootfs",
+      "kind": "linux-glibc-rootfs",
+      "version": "replace-with-pinned-rootfs-release",
+      "required": true,
+      "execution": "rootfs-data",
+      "root": "rootfs/lib"
+    },
     {
       "id": "box64",
       "kind": "box64",
       "version": "replace-with-pinned-upstream-revision",
       "required": true,
-      "execution": "host-native",
-      "host_abi": "arm64-v8a",
-      "libc": "bionic",
-      "root": "components/box64",
-      "entrypoint": "components/box64/bin/box64"
+      "execution": "proot-host",
+      "host_abi": "aarch64-linux-gnu",
+      "libc": "glibc",
+      "root": "rootfs/usr/local/bin",
+      "entrypoint": "rootfs/usr/local/bin/box64"
     },
     {
       "id": "wine",
@@ -26,8 +46,8 @@
       "required": true,
       "execution": "box64-guest",
       "guest_abi": "x86_64-linux-gnu",
-      "root": "components/wine",
-      "entrypoint": "components/wine/bin/wine64"
+      "root": "rootfs/opt/wine/bin",
+      "entrypoint": "rootfs/opt/wine/bin/wine64"
     }
   ]
 }
