@@ -254,6 +254,93 @@ jlongArray native_launch_compatibility(
     return output;
 }
 
+jlongArray native_launch_proot(
+    JNIEnv* env, jclass,
+    jstring proot_path,
+    jstring rootfs_path,
+    jstring box64_guest_path,
+    jstring wine_guest_path,
+    jstring prefix_path,
+    jstring windows_executable,
+    jstring working_directory,
+    jobjectArray game_arguments,
+    jobjectArray environment_names,
+    jobjectArray environment_values,
+    jint prefix_architecture) noexcept {
+    std::array<jlong, 3> result_values{0, 1, 0};
+    try {
+        if (prefix_architecture < 0 || prefix_architecture > 1) {
+            result_values[1] = 1;
+        } else {
+            std::string proot;
+            std::string rootfs;
+            std::string box64;
+            std::string wine;
+            std::string prefix;
+            std::string executable;
+            std::string working;
+            const bool paths_valid =
+                to_utf8(env, proot_path, proot) &&
+                to_utf8(env, rootfs_path, rootfs) &&
+                to_utf8(env, box64_guest_path, box64) &&
+                to_utf8(env, wine_guest_path, wine) &&
+                to_utf8(env, prefix_path, prefix) &&
+                to_utf8(env, windows_executable, executable) &&
+                to_utf8(env, working_directory, working);
+
+            std::vector<std::string> arguments;
+            std::vector<std::string> names;
+            std::vector<std::string> values;
+            const bool arrays_valid =
+                to_string_vector(env, game_arguments, kMaxJniArguments, arguments) &&
+                to_string_vector(env, environment_names, kMaxJniEnvironment, names) &&
+                to_string_vector(env, environment_values, kMaxJniEnvironment, values);
+
+            if (!paths_valid || !arrays_valid || names.size() != values.size()) {
+                result_values[1] = 9;
+            } else {
+                std::vector<const char*> argument_pointers;
+                std::vector<const char*> name_pointers;
+                std::vector<const char*> value_pointers;
+                for (const auto& argument : arguments) argument_pointers.push_back(argument.c_str());
+                for (const auto& name : names) name_pointers.push_back(name.c_str());
+                for (const auto& value : values) value_pointers.push_back(value.c_str());
+
+                NexProotLaunchConfig config{};
+                config.proot_path = proot.c_str();
+                config.rootfs_path = rootfs.c_str();
+                config.box64_guest_path = box64.c_str();
+                config.wine_guest_path = wine.c_str();
+                config.prefix_path = prefix.c_str();
+                config.windows_executable = executable.c_str();
+                config.working_directory = working.c_str();
+                config.prefix_architecture = static_cast<unsigned int>(prefix_architecture);
+                config.game_arguments = argument_pointers.data();
+                config.game_argument_count = argument_pointers.size();
+                config.environment_names = name_pointers.data();
+                config.environment_values = value_pointers.data();
+                config.environment_count = name_pointers.size();
+
+                unsigned int launch_error = 0U;
+                int system_error = 0;
+                void* process = nex_proot_launch(&config, &launch_error, &system_error);
+                result_values[0] = static_cast<jlong>(
+                    reinterpret_cast<std::uintptr_t>(process));
+                result_values[1] = static_cast<jlong>(launch_error);
+                result_values[2] = static_cast<jlong>(system_error);
+            }
+        }
+    } catch (...) {
+        result_values = {0, 9, 0};
+    }
+
+    jlongArray output = env->NewLongArray(static_cast<jsize>(result_values.size()));
+    if (output == nullptr) return nullptr;
+    env->SetLongArrayRegion(output, 0, static_cast<jsize>(result_values.size()),
+                            result_values.data());
+    return output;
+}
+
 jint process_result_to_java(
     JNIEnv* env, jint status, const NexProcessResult& result, jintArray output) {
     if (output != nullptr && env->GetArrayLength(output) >= 3) {
@@ -316,6 +403,9 @@ JNINativeMethod methods[] = {
     {const_cast<char*>("nativeLaunchCompatibility"),
      const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;IIZ)[J"),
      reinterpret_cast<void*>(native_launch_compatibility)},
+    {const_cast<char*>("nativeLaunchProot"),
+     const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;I)[J"),
+     reinterpret_cast<void*>(native_launch_proot)},
     {const_cast<char*>("nativePollProcess"), const_cast<char*>("(J[I)I"),
      reinterpret_cast<void*>(native_poll_process)},
     {const_cast<char*>("nativeWaitProcess"), const_cast<char*>("(JJ[I)I"),

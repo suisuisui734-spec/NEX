@@ -33,6 +33,12 @@ public final class NexBridge {
             int runtimeKind,
             int prefixArchitecture,
             boolean disableWineDebug);
+    private static native long[] nativeLaunchProot(
+            String prootPath, String rootfsPath, String box64GuestPath,
+            String wineGuestPath, String prefixPath, String windowsExecutable,
+            String workingDirectory, String[] gameArguments,
+            String[] environmentNames, String[] environmentValues,
+            int prefixArchitecture);
     private static native int nativePollProcess(long handle, int[] result);
     private static native int nativeWaitProcess(long handle, long timeoutMs, int[] result);
     private static native boolean nativeTerminateProcess(long handle);
@@ -54,6 +60,22 @@ public final class NexBridge {
 
         public boolean success() {
             return handle != 0L && compatibilityError == 0 && launchError == 0;
+        }
+    }
+
+    public static final class ProotLaunchResult {
+        public final long handle;
+        public final int launchError;
+        public final int systemError;
+
+        private ProotLaunchResult(long handle, int launchError, int systemError) {
+            this.handle = handle;
+            this.launchError = launchError;
+            this.systemError = systemError;
+        }
+
+        public boolean success() {
+            return handle != 0L && launchError == 0;
         }
     }
 
@@ -131,6 +153,22 @@ public final class NexBridge {
         }
         return new LaunchResult(
                 values[0], (int) values[1], (int) values[2], (int) values[3]);
+    }
+
+    public static ProotLaunchResult launchProot(
+            String prootPath, String rootfsPath, String box64GuestPath,
+            String wineGuestPath, String prefixPath, String windowsExecutable,
+            String workingDirectory, String[] gameArguments,
+            String[] environmentNames, String[] environmentValues,
+            int prefixArchitecture) {
+        long[] values = nativeLaunchProot(
+                prootPath, rootfsPath, box64GuestPath, wineGuestPath, prefixPath,
+                windowsExecutable, workingDirectory, gameArguments,
+                environmentNames, environmentValues, prefixArchitecture);
+        if (values == null || values.length < 3) {
+            return new ProotLaunchResult(0L, 9, 0);
+        }
+        return new ProotLaunchResult(values[0], (int) values[1], (int) values[2]);
     }
 
     public static ProcessStatus pollProcess(long handle) {

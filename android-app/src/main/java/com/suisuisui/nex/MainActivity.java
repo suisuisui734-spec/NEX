@@ -38,10 +38,12 @@ public final class MainActivity extends Activity {
     private EditText gameArguments;
     private EditText environmentOverrides;
     private EditText packSha256;
-    private Spinner runtimeKind;
     private Spinner prefixArchitecture;
     private TextView statusView;
     private TextView packStatusView;
+    private Button launchButton;
+    private Button pollButton;
+    private Button stopButton;
 
     private EditText addPathField(LinearLayout parent, String hint) {
         EditText field = new EditText(this);
@@ -90,8 +92,7 @@ public final class MainActivity extends Activity {
         TextView explanation = new TextView(this);
         explanation.setText(
                 "ARM64 runtime bridge • Mali-first Vulkan detection\n" +
-                "Import a trusted PRoot + glibc-rootfs .nexpak package. The Android " +
-                "PRoot launch bridge is still under development, so game execution is disabled."
+                "Android/Bionic PRoot → Linux/glibc rootfs → Box64 → Wine."
         );
         explanation.setTextSize(12.0f);
         explanation.setPadding(2, 8, 2, 10);
@@ -126,16 +127,11 @@ public final class MainActivity extends Activity {
         addLabel(content, "Game working directory");
         workingDirectory = addPathField(content, "/absolute/path/to/game-folder");
 
-        addLabel(content, "Compatibility runtime");
-        runtimeKind = new Spinner(this);
-        runtimeKind.setAdapter(new ArrayAdapter<>(
-                this,
-                android.R.layout.simple_spinner_dropdown_item,
-                new String[] {
-                        "Wine ELF",
-                        "Proton distribution Wine ELF (manual environment)"
-                }));
-        content.addView(runtimeKind);
+        addLabel(content, "Execution chain");
+        TextView executionInfo = new TextView(this);
+        executionInfo.setText("PRoot host (Bionic) + Box64/Wine inside the glibc rootfs");
+        executionInfo.setTextSize(12.0f);
+        content.addView(executionInfo);
 
         addLabel(content, "Wine prefix architecture");
         prefixArchitecture = new Spinner(this);
@@ -164,10 +160,9 @@ public final class MainActivity extends Activity {
         environmentOverrides.setHint("DXVK_ASYNC=1");
         content.addView(environmentOverrides);
 
-        Button launchButton = addButton(content, "Game launch — PRoot bridge pending");
-        Button pollButton = addButton(content, "Check process");
-        Button stopButton = addButton(content, "Stop process");
-        launchButton.setEnabled(false);
+        launchButton = addButton(content, "Launch game through PRoot");
+        pollButton = addButton(content, "Check process");
+        stopButton = addButton(content, "Stop process");
         pollButton.setEnabled(false);
         stopButton.setEnabled(false);
 
@@ -181,6 +176,7 @@ public final class MainActivity extends Activity {
         scrollView.addView(content);
         setContentView(scrollView);
 
+        updateLaunchControls();
         launchButton.setOnClickListener(view -> launchGame());
         pollButton.setOnClickListener(view -> checkProcess());
         stopButton.setOnClickListener(view -> stopProcess());
@@ -267,9 +263,9 @@ public final class MainActivity extends Activity {
                             "PRoot: Android ARM64/Bionic\n" +
                             "Box64: AArch64/glibc inside Linux rootfs\n" +
                             "Wine: x86_64 Linux guest ELF\n" +
-                            "Import and verification succeeded. Game launch remains disabled " +
-                            "until the PRoot process bridge is implemented."
+                            "Rootfs metadata restored. PRoot launch controls are available."
                     );
+                    updateLaunchControls();
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
@@ -342,11 +338,65 @@ public final class MainActivity extends Activity {
     }
 
     private void launchGame() {
-        statusView.setText(
-                "Game launch is disabled until the PRoot-based Linux/glibc execution " +
-                "bridge is implemented. Directly starting a Linux Box64 binary from " +
-                "the Android/Bionic process is not a valid substitute."
-        );
+        if (processHandle != 0L) {
+            statusView.setText("A process is already tracked. Stop it before launching another game.");
+            return;
+        }
+        String prefix = prefixPath.getText().toString().trim();
+        String executable = gamePath.getText().toString().trim();
+        String workdir = workingDirectory.getText().toString().trim();
+        String[][] environment = parseEnvironment();
+        if (environment == null) return;
+
+        String box64Guest = guestPathFromRootfs(
+                rootfsPath.getText().toString().trim(),
+                box64Path.getText().toString().trim());
+        String wineGuest = guestPathFromRootfs(
+                rootfsPath.getText().toString().trim(),
+                winePath.getText().toString().trim());
+        if (box64Guest == null || wineGuest == null) {
+            statusView.setText("Box64/Wine paths must be inside the installed Linux rootfs.");
+            return;
+        }
+
+        statusView.setText("Starting PRoot → Box64 → Wine...");
+        NexBridge.ProotLaunchResult launched = NexBridge.launchProot(
+                prootPath.getText().toString().trim(),
+                rootfsPath.getText().toString().trim(),
+                box64Guest, wineGuest, prefix, executable, workdir,
+                parseLines(gameArguments), environment[0], environment[1],
+                prefixArchitecture.getSelectedItemPosition());
+        if (!launched.success()) {
+            statusView.setText("PRoot launch rejected. Error: " + launched.launchError +
+                    ", system errno: " + launched.systemError);
+            return;
+        }
+        processHandle = launched.handle;
+        statusView.setText("PRoot process started. Check process status after startup.");
+        updateLaunchControls();
+    }
+
+    private String guestPathFromRootfs(String rootfs, String hostFile) {
+        try {
+            String canonicalRoot = new File(rootfs).getCanonicalPath();
+            String canonicalFile = new File(hostFile).getCanonicalPath();
+            String prefix = canonicalRoot + File.separator;
+            if (!canonicalFile.startsWith(prefix)) return null;
+            return "/" + canonicalFile.substring(prefix.length()).replace(File.separatorChar, '/');
+        } catch (java.io.IOException error) {
+            return null;
+        }
+    }
+
+    private void updateLaunchControls() {
+        if (launchButton == null || pollButton == null || stopButton == null) return;
+        boolean runtimeReady = isExecutableFile(prootPath.getText().toString()) &&
+                new File(rootfsPath.getText().toString()).isDirectory() &&
+                isExecutableFile(box64Path.getText().toString()) &&
+                isExecutableFile(winePath.getText().toString());
+        launchButton.setEnabled(runtimeReady && processHandle == 0L);
+        pollButton.setEnabled(processHandle != 0L);
+        stopButton.setEnabled(processHandle != 0L);
     }
 
     private void checkProcess() {
@@ -364,6 +414,7 @@ public final class MainActivity extends Activity {
                     "\nTermination signal: " + result.terminationSignal
             );
             releaseProcessHandle();
+            updateLaunchControls();
         } else {
             statusView.setText("Process polling failed. System error: " +
                     result.systemError);
@@ -382,6 +433,7 @@ public final class MainActivity extends Activity {
             statusView.setText("Game process stopped. Exit code: " + result.exitCode +
                     ", signal: " + result.terminationSignal);
             releaseProcessHandle();
+            updateLaunchControls();
         } else {
             statusView.setText("Stop requested: " + requested +
                     ". Process may still be shutting down; check again.");
@@ -393,6 +445,7 @@ public final class MainActivity extends Activity {
             NexBridge.destroyProcess(processHandle);
             processHandle = 0L;
         }
+        updateLaunchControls();
     }
 
     @Override
