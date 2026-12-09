@@ -1,0 +1,10 @@
+/build/
+/build-*/
+/.gradle/
+/.idea/
+*.o
+*.a
+*.so
+*.apk
+*.aab
+.DS_Store
