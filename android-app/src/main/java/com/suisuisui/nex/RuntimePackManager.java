@@ -341,6 +341,10 @@ public final class RuntimePackManager {
             for (int j = 0; j < filesJson.length(); j++) {
                 JSONObject fileJson = filesJson.getJSONObject(j);
                 String path = validateRelativePath(fileJson.getString("path"));
+                if (("rootfs".equals(id) || "box64".equals(id) || "wine".equals(id)) &&
+                        !path.startsWith("rootfs/")) {
+                    throw new IOException("Linux rootfs, Box64 and Wine files must live under rootfs/.");
+                }
                 if ("manifest.json".equals(path) || !paths.add(path)) {
                     throw new IOException("Duplicate or reserved runtime pack path: " + path);
                 }
@@ -360,20 +364,27 @@ public final class RuntimePackManager {
                 allFiles.add(file);
             }
 
-            String entrypoint = validateRelativePath(componentJson.getString("entrypoint"));
-            boolean entrypointExecutable = false;
-            for (PackFile file : componentFiles) {
-                if (file.path.equals(entrypoint) && file.executable) {
-                    entrypointExecutable = true;
-                    break;
+            String entrypoint = "";
+            if ("rootfs".equals(id)) {
+                if (componentJson.has("entrypoint")) {
+                    throw new IOException("The rootfs data component must not define an entrypoint.");
                 }
-            }
-            if (("proot".equals(id) || "box64".equals(id) || "wine".equals(id)) &&
-                    !entrypointExecutable) {
-                throw new IOException("Runtime entrypoint must be listed as executable: " + id);
-            }
-            if (("box64".equals(id) || "wine".equals(id)) && !entrypoint.startsWith("rootfs/")) {
-                throw new IOException("Linux Box64 and Wine entrypoints must live inside rootfs/.");
+            } else {
+                entrypoint = validateRelativePath(componentJson.getString("entrypoint"));
+                boolean entrypointExecutable = false;
+                for (PackFile file : componentFiles) {
+                    if (file.path.equals(entrypoint) && file.executable) {
+                        entrypointExecutable = true;
+                        break;
+                    }
+                }
+                if (!entrypointExecutable) {
+                    throw new IOException("Runtime entrypoint must be listed as executable: " + id);
+                }
+                if (("box64".equals(id) || "wine".equals(id)) &&
+                        !entrypoint.startsWith("rootfs/")) {
+                    throw new IOException("Linux Box64 and Wine entrypoints must live inside rootfs/.");
+                }
             }
             components.put(id, new Component(id, entrypoint, componentFiles));
         }
