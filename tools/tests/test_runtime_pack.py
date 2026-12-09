@@ -31,6 +31,8 @@ class RuntimePackTests(unittest.TestCase):
             destination = self.root / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(payload)
+            if destination.name in {"proot", "box64", "wine64"}:
+                destination.chmod(0o755)
 
         self.descriptor = {
             "pack_id": "nex-test-runtime",
