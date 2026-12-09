@@ -6,12 +6,18 @@
 
 namespace nex {
 
+struct ProcessEnvironmentVariable {
+    std::string name;
+    std::string value;
+};
+
 struct Box64LaunchConfig {
     std::string box64_path;
     std::string wine_path;
     std::string windows_executable;
     std::string working_directory;
     std::vector<std::string> game_arguments;
+    std::vector<ProcessEnvironmentVariable> environment_overrides;
 };
 
 enum class LaunchError : std::uint8_t {
@@ -47,8 +53,7 @@ struct Box64LaunchResult {
     }
 };
 
-// Launches without a shell: Box64 receives Wine, the Windows executable,
-// and each game argument as distinct argv entries.
+// Launches without a shell. Environment overrides apply only to the child.
 [[nodiscard]] Box64LaunchResult launch_box64(const Box64LaunchConfig& config);
 
 // timeout_ms == 0 performs a non-blocking poll.
