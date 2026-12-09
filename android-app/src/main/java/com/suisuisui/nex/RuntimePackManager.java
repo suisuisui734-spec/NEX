@@ -45,7 +45,7 @@ public final class RuntimePackManager {
     private static final long MAX_ARCHIVE_BYTES = 2L * 1024L * 1024L * 1024L;
     private static final long MAX_FILE_BYTES = 1024L * 1024L * 1024L;
     private static final long MAX_EXPANDED_BYTES = 3L * 1024L * 1024L * 1024L;
-    private static final int MAX_MANIFEST_BYTES = 256 * 1024;
+    private static final int MAX_MANIFEST_BYTES = 8 * 1024 * 1024;
     private static final Pattern SHA256 = Pattern.compile("^[0-9a-fA-F]{64}$");
     private static final Pattern PACK_ID = Pattern.compile("^[a-z0-9][a-z0-9._-]{1,63}$");
     private static final Pattern VERSION = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$");
