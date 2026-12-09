@@ -140,7 +140,7 @@ JNINativeMethod methods[] = {
 
 } // namespace
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     if (vm == nullptr) return JNI_ERR;
 
     JNIEnv* env = nullptr;
