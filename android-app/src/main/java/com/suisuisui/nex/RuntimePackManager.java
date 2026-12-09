@@ -396,6 +396,9 @@ public final class RuntimePackManager {
                             size != linkTarget.getBytes(StandardCharsets.UTF_8).length) {
                         throw new IOException("Invalid filesystem link target: " + path);
                     }
+                    if ("symlink".equals(type) && "rootfs".equals(id)) {
+                        validateRootfsSymlinkTarget(path, linkTarget);
+                    }
                     if ("hardlink".equals(type)) {
                         validateRelativePath(linkTarget);
                         if (!linkTarget.startsWith("rootfs/")) {
@@ -717,6 +720,30 @@ public final class RuntimePackManager {
                 header[3] != 'F' || header[4] != 2 || header[5] != 1 ||
                 machine != expectedMachine) {
             throw new IOException(message);
+        }
+    }
+
+    private static void validateRootfsSymlinkTarget(String objectPath, String target)
+            throws IOException {
+        if (!objectPath.startsWith("rootfs/")) {
+            throw new IOException("Rootfs symlink has an invalid object path.");
+        }
+        String guestPath = objectPath.substring("rootfs/".length());
+        int separator = guestPath.lastIndexOf('/');
+        String parent = target.startsWith("/") || separator < 0
+                ? "" : guestPath.substring(0, separator + 1);
+        String candidate = target.startsWith("/") ? target.substring(1) : parent + target;
+        int depth = 0;
+        for (String segment : candidate.split("/", -1)) {
+            if (segment.isEmpty() || ".".equals(segment)) continue;
+            if ("..".equals(segment)) {
+                if (depth == 0) {
+                    throw new IOException("Rootfs symlink escapes the guest filesystem.");
+                }
+                depth--;
+            } else {
+                depth++;
+            }
         }
     }
 
