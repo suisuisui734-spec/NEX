@@ -14,7 +14,13 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 case "${OUT_DIR}" in "${REPO_ROOT}"/build/*) ;; *) fail "Output must stay under repository build/";; esac
 [[ -d "${BASE_DIR}/rootfs" ]] || fail "Base Debian rootfs is missing."
-[[ -s "${BOX64_ARCHIVE}" && -s "${BOX64_CHECKSUM}" && -s "${BOX64_MANIFEST}" ]] || fail "Box64 artifact inputs are incomplete."
+[[ -s "${BOX64_ARCHIVE}" && -s "${BOX64_CHECKSUM}" ]] || fail "Box64 archive or checksum is missing."
+# The Box64 build embeds its manifest inside the overlay archive.
+if [[ ! -s "${BOX64_MANIFEST}" ]]; then
+  tar --zstd -xOf "${BOX64_ARCHIVE}" box64-component.json > "${BOX64_MANIFEST}" ||
+    fail "Box64 component manifest is missing from the overlay archive."
+fi
+[[ -s "${BOX64_MANIFEST}" ]] || fail "Box64 component manifest is empty."
 for tool in zstd readelf chroot; do command -v "${tool}" >/dev/null || fail "Missing tool: ${tool}"; done
 
 expected="$(awk 'NR==1 {print $1}' "${BOX64_CHECKSUM}")"
