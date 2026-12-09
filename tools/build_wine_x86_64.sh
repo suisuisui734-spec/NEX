@@ -152,9 +152,11 @@ cat "${OUT_DIR}/wine-version.txt"
 printf 'Maximum required GLIBC: %s\n' "${MAX_GLIBC}"
 printf 'i386 PE ntdll: %s\n' "${I386_NTDLL}"
 printf 'x86_64 PE ntdll: %s\n' "${X64_NTDLL}"
-printf 'Overlay archive: %s (%s bytes)\n' "${ARCHIVE}" "$(stat -c '%s' "${ARCHIVE}")"
 [[ -s "${ARCHIVE}" ]] || fail "Wine overlay archive is missing or empty."
-(cd "${OUT_DIR}" && sha256sum --check "$(basename "${ARCHIVE}").sha256")
+(
+  cd "${OUT_DIR}"
+  sha256sum --check "$(basename "${ARCHIVE}").sha256"
+)
 ARCHIVE_SIZE_BYTES="$(stat -c '%s' "${ARCHIVE}")"
 ARCHIVE_SHA256="$(sha256sum "${ARCHIVE}" | awk '{print $1}')"
 printf 'Overlay archive: %s\n' "${ARCHIVE}"
