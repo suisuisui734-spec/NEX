@@ -143,7 +143,7 @@ ANSWERS
 echo "[NEX] Cross-building static libandroid-shmem for Android API $ANDROID_API_LEVEL"
 # Bionic's NDK paths.h does not define _PATH_TMP. Use the NEX app's private
 # cache directory; /data/local/tmp is not writable by an ordinary app UID.
-export CPPFLAGS="-D_PATH_TMP=\\\"$APP_PRIVATE_TMPDIR\\\""
+export CFLAGS="-O2 -fPIC -D_FILE_OFFSET_BITS=64 -D_PATH_TMP=\\\"$APP_PRIVATE_TMPDIR\\\""
 (
     cd "$SHMEM_SRC"
     make CC="$CC" AR="$AR" libandroid-shmem.a
