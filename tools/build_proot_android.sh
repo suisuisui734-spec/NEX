@@ -9,7 +9,7 @@ if [ -n "$NEX_PROOT_OUT_DIR" ]; then OUT_DIR="$NEX_PROOT_OUT_DIR"; fi
 
 PROOT_VERSION="5.1.107.104"
 PROOT_ARCHIVE="proot-$PROOT_VERSION.zip"
-PROOT_URL="https://github.com/termux/proot/archive/refs/tags/v$PROOT_VERSION.zip"
+PROOT_URL="https://github.com/termux/proot/archive/v$PROOT_VERSION.zip"
 PROOT_SHA256="7d4886c519b743afcdb30a0b796038c7bf58ecd3447e9edb517062ba3ca15de8"
 
 SHMEM_VERSION="0.7"
@@ -74,7 +74,7 @@ download_verified() {
     expected="$3"
     curl --fail --location --retry 3 --retry-delay 2 --silent --show-error \
         "$url" --output "$destination"
-    printf '%s  %s\n' "$expected" "$destination" | sha256sum --check --status
+    printf '%s  %s\n' "$expected" "$destination" | sha256sum --check
 }
 
 echo "[NEX] Downloading pinned Termux PRoot source $PROOT_VERSION"
