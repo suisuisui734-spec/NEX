@@ -334,7 +334,8 @@ public final class RuntimePackManager {
             }
 
             JSONArray filesJson = componentJson.getJSONArray("files");
-            if (filesJson.length() == 0) {
+            if (filesJson.length() == 0 &&
+                    !("box64".equals(id) || "wine".equals(id))) {
                 throw new IOException("Runtime component has no files: " + id);
             }
             List<PackFile> componentFiles = new ArrayList<>();
@@ -371,18 +372,18 @@ public final class RuntimePackManager {
                 }
             } else {
                 entrypoint = validateRelativePath(componentJson.getString("entrypoint"));
-                boolean entrypointExecutable = false;
-                for (PackFile file : componentFiles) {
-                    if (file.path.equals(entrypoint) && file.executable) {
-                        entrypointExecutable = true;
-                        break;
+                if ("proot".equals(id)) {
+                    boolean entrypointExecutable = false;
+                    for (PackFile file : componentFiles) {
+                        if (file.path.equals(entrypoint) && file.executable) {
+                            entrypointExecutable = true;
+                            break;
+                        }
                     }
-                }
-                if (!entrypointExecutable) {
-                    throw new IOException("Runtime entrypoint must be listed as executable: " + id);
-                }
-                if (("box64".equals(id) || "wine".equals(id)) &&
-                        !entrypoint.startsWith("rootfs/")) {
+                    if (!entrypointExecutable) {
+                        throw new IOException("PRoot entrypoint must be executable in its component.");
+                    }
+                } else if (!entrypoint.startsWith("rootfs/")) {
                     throw new IOException("Linux Box64 and Wine entrypoints must live inside rootfs/.");
                 }
             }
@@ -394,6 +395,19 @@ public final class RuntimePackManager {
                 !isRequired(manifest, "proot") || !isRequired(manifest, "rootfs") ||
                 !isRequired(manifest, "box64") || !isRequired(manifest, "wine")) {
             throw new IOException("A runtime pack must require PRoot, rootfs, Box64 and Wine.");
+        }
+        for (String id : new String[] {"box64", "wine"}) {
+            String entrypoint = components.get(id).entrypoint;
+            boolean foundExecutable = false;
+            for (PackFile file : allFiles) {
+                if (file.path.equals(entrypoint) && file.executable) {
+                    foundExecutable = true;
+                    break;
+                }
+            }
+            if (!foundExecutable) {
+                throw new IOException(id + " entrypoint must be an executable file in the rootfs component.");
+            }
         }
         return new Pack(packId, version, allFiles, components);
     }
