@@ -1,0 +1,329 @@
+#!/usr/bin/env python3
+"""Build and verify NEX Runtime Pack (.nexpak) archives using only Python's stdlib."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import stat
+import sys
+import zipfile
+from pathlib import Path, PurePosixPath
+
+FORMAT = "nex-runtime-pack"
+FORMAT_VERSION = 1
+MAX_FILE_BYTES = 1_073_741_824
+MAX_TOTAL_BYTES = 3_221_225_472
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
+VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
+COMPONENTS = {
+    "box64": ("box64", "host-native"),
+    "wine": ("wine-wow64", "box64-guest"),
+    "dxvk": ("dxvk", "data-only"),
+    "vkd3d-proton": ("vkd3d-proton", "data-only"),
+}
+
+
+class PackError(ValueError):
+    pass
+
+
+def safe_path(value: object) -> str:
+    if not isinstance(value, str) or not value or "\\" in value or "\x00" in value:
+        raise PackError("invalid archive path")
+    path = PurePosixPath(value)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        raise PackError(f"unsafe archive path: {value!r}")
+    if ":" in value or value != path.as_posix():
+        raise PackError(f"non-canonical archive path: {value!r}")
+    return value
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def elf_machine(path: Path) -> int:
+    with path.open("rb") as stream:
+        header = stream.read(20)
+    if len(header) < 20 or header[:4] != b"\x7fELF":
+        raise PackError(f"entrypoint is not an ELF file: {path}")
+    if header[4] != 2 or header[5] != 1:
+        raise PackError(f"entrypoint must be 64-bit little-endian ELF: {path}")
+    return int.from_bytes(header[18:20], "little")
+
+
+def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
+    if not isinstance(manifest, dict):
+        raise PackError("manifest root must be an object")
+    if manifest.get("format") != FORMAT or manifest.get("format_version") != FORMAT_VERSION:
+        raise PackError("unsupported runtime pack format")
+    pack_id = manifest.get("pack_id")
+    version = manifest.get("version")
+    if not isinstance(pack_id, str) or not ID_RE.fullmatch(pack_id):
+        raise PackError("invalid pack_id")
+    if not isinstance(version, str) or not VERSION_RE.fullmatch(version):
+        raise PackError("invalid pack version")
+
+    target = manifest.get("target")
+    if not isinstance(target, dict):
+        raise PackError("target must be an object")
+    if target.get("os") != "android" or target.get("abi") != "arm64-v8a":
+        raise PackError("runtime pack target must be Android arm64-v8a")
+    if target.get("libc") != "bionic":
+        raise PackError("host runtime must target Android Bionic")
+    min_api = target.get("min_api")
+    if not isinstance(min_api, int) or isinstance(min_api, bool) or min_api < 26:
+        raise PackError("min_api must be an integer >= 26")
+
+    components = manifest.get("components")
+    if not isinstance(components, list):
+        raise PackError("components must be an array")
+    seen_ids: set[str] = set()
+    seen_paths: set[str] = set()
+    flat_files: list[dict] = []
+    total_size = 0
+
+    for component in components:
+        if not isinstance(component, dict):
+            raise PackError("component must be an object")
+        component_id = component.get("id")
+        if component_id not in COMPONENTS or component_id in seen_ids:
+            raise PackError(f"unsupported or duplicate component id: {component_id!r}")
+        seen_ids.add(component_id)
+        expected_kind, expected_execution = COMPONENTS[component_id]
+        if component.get("kind") != expected_kind:
+            raise PackError(f"component {component_id} has an invalid kind")
+        if component.get("execution") != expected_execution:
+            raise PackError(f"component {component_id} has an invalid execution mode")
+        if not isinstance(component.get("version"), str) or not VERSION_RE.fullmatch(component["version"]):
+            raise PackError(f"component {component_id} has an invalid version")
+        if not isinstance(component.get("required"), bool):
+            raise PackError(f"component {component_id} required must be boolean")
+
+        if component_id == "box64":
+            if component.get("host_abi") != "arm64-v8a" or component.get("libc") != "bionic":
+                raise PackError("Box64 must be built for Android arm64-v8a/Bionic")
+        elif component_id == "wine":
+            if component.get("guest_abi") != "x86_64-linux-gnu":
+                raise PackError("Wine guest runtime must declare x86_64-linux-gnu")
+
+        files = component.get("files")
+        if not isinstance(files, list) or not files:
+            raise PackError(f"component {component_id} must list files")
+        component_paths: set[str] = set()
+        for item in files:
+            if not isinstance(item, dict):
+                raise PackError("file record must be an object")
+            path = safe_path(item.get("path"))
+            if path == "manifest.json" or path in seen_paths:
+                raise PackError(f"duplicate or reserved package path: {path}")
+            seen_paths.add(path)
+            component_paths.add(path)
+            size = item.get("size_bytes")
+            digest = item.get("sha256")
+            executable = item.get("executable")
+            if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_FILE_BYTES:
+                raise PackError(f"invalid size for {path}")
+            if not isinstance(digest, str) or not SHA256_RE.fullmatch(digest):
+                raise PackError(f"invalid SHA-256 for {path}")
+            if not isinstance(executable, bool):
+                raise PackError(f"executable must be boolean for {path}")
+            total_size += size
+            if total_size > MAX_TOTAL_BYTES:
+                raise PackError("expanded runtime pack exceeds the 3 GiB safety limit")
+            flat_files.append({
+                "component_id": component_id,
+                "path": path,
+                "size_bytes": size,
+                "sha256": digest,
+                "executable": executable,
+            })
+
+        entrypoint = safe_path(component.get("entrypoint"))
+        entrypoint_record = next((f for f in files if f.get("path") == entrypoint), None)
+        if entrypoint_record is None or entrypoint_record.get("executable") is not True:
+            raise PackError(f"component {component_id} entrypoint must be an executable file")
+
+    if not {"box64", "wine"}.issubset(seen_ids):
+        raise PackError("a runnable pack must contain both Box64 and Wine components")
+    if not any(component.get("id") == "box64" and component.get("required") for component in components):
+        raise PackError("Box64 must be marked required")
+    if not any(component.get("id") == "wine" and component.get("required") for component in components):
+        raise PackError("Wine must be marked required")
+    return manifest, flat_files
+
+
+def verify_archive(package: Path, expected_sha256: str) -> dict:
+    expected = expected_sha256.lower()
+    if not SHA256_RE.fullmatch(expected):
+        raise PackError("an out-of-band 64-character SHA-256 digest is required")
+    actual_archive_hash = sha256_file(package)
+    if actual_archive_hash != expected:
+        raise PackError("archive SHA-256 does not match the trusted release digest")
+
+    try:
+        archive = zipfile.ZipFile(package, "r")
+    except zipfile.BadZipFile as error:
+        raise PackError("package is not a valid ZIP archive") from error
+
+    with archive:
+        entries: dict[str, zipfile.ZipInfo] = {}
+        for info in archive.infolist():
+            name = info.filename
+            if name in entries:
+                raise PackError(f"duplicate ZIP entry: {name}")
+            if name.endswith("/"):
+                safe_path(name[:-1])
+            else:
+                safe_path(name)
+            mode = (info.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(mode):
+                raise PackError(f"symbolic links are not allowed: {name}")
+            entries[name] = info
+
+        manifest_info = entries.get("manifest.json")
+        if manifest_info is None or manifest_info.is_dir() or manifest_info.file_size > 262_144:
+            raise PackError("manifest.json is missing or too large")
+        try:
+            manifest = json.loads(archive.read(manifest_info).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise PackError("manifest.json is not valid UTF-8 JSON") from error
+
+        manifest, files = validate_manifest(manifest)
+        expected_files = {item["path"] for item in files}
+        for name, info in entries.items():
+            if info.is_dir():
+                if not any(path.startswith(name) for path in expected_files):
+                    raise PackError(f"undeclared directory entry: {name}")
+                continue
+            if name != "manifest.json" and name not in expected_files:
+                raise PackError(f"undeclared file in package: {name}")
+
+        for item in files:
+            info = entries.get(item["path"])
+            if info is None or info.is_dir() or info.file_size != item["size_bytes"]:
+                raise PackError(f"missing file or size mismatch: {item['path']}")
+            digest = hashlib.sha256(archive.read(info)).hexdigest()
+            if digest != item["sha256"]:
+                raise PackError(f"file checksum mismatch: {item['path']}")
+
+        component_map = {component["id"]: component for component in manifest["components"]}
+        for component_id, expected_machine in (("box64", 183), ("wine", 62)):
+            component = component_map[component_id]
+            entrypoint = component["entrypoint"]
+            payload = archive.read(entries[entrypoint])
+            temp_path = None
+            actual_machine = int.from_bytes(payload[18:20], "little") if (
+                len(payload) >= 20 and payload[:4] == b"\x7fELF" and payload[4] == 2 and payload[5] == 1
+            ) else -1
+            if actual_machine != expected_machine:
+                expected_name = "AArch64" if expected_machine == 183 else "x86_64"
+                raise PackError(f"{component_id} entrypoint must be a 64-bit {expected_name} ELF")
+
+    return {
+        "pack_id": manifest["pack_id"],
+        "version": manifest["version"],
+        "archive_sha256": actual_archive_hash,
+        "files": len(files),
+        "expanded_bytes": sum(item["size_bytes"] for item in files),
+    }
+
+
+def build_archive(descriptor_path: Path, root: Path, output: Path) -> str:
+    try:
+        descriptor = json.loads(descriptor_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise PackError(f"cannot read descriptor: {error}") from error
+    if not isinstance(descriptor, dict):
+        raise PackError("descriptor root must be an object")
+
+    components = descriptor.get("components")
+    if not isinstance(components, list):
+        raise PackError("descriptor components must be an array")
+
+    manifest = {
+        "format": FORMAT,
+        "format_version": FORMAT_VERSION,
+        "pack_id": descriptor.get("pack_id"),
+        "version": descriptor.get("version"),
+        "target": descriptor.get("target"),
+        "components": [],
+    }
+    root_resolved = root.resolve(strict=True)
+    for component in components:
+        if not isinstance(component, dict):
+            raise PackError("descriptor component must be an object")
+        files_out = []
+        for source_record in component.get("files", []):
+            relative = safe_path(source_record.get("path"))
+            source = root_resolved.joinpath(*PurePosixPath(relative).parts)
+            resolved = source.resolve(strict=True)
+            if root_resolved not in resolved.parents or not resolved.is_file() or source.is_symlink():
+                raise PackError(f"source file escapes pack root or is not a regular file: {relative}")
+            size = resolved.stat().st_size
+            if size <= 0 or size > MAX_FILE_BYTES:
+                raise PackError(f"file size outside allowed bounds: {relative}")
+            files_out.append({
+                "path": relative,
+                "size_bytes": size,
+                "sha256": sha256_file(resolved),
+                "executable": source_record.get("executable", False),
+            })
+        normalized = {key: value for key, value in component.items() if key != "files"}
+        normalized["files"] = files_out
+        manifest["components"].append(normalized)
+
+    _, flat_files = validate_manifest(manifest)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temp_output = output.with_suffix(output.suffix + ".tmp")
+    try:
+        with zipfile.ZipFile(temp_output, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("manifest.json", json.dumps(
+                manifest, indent=2, sort_keys=True
+            ).encode("utf-8"))
+            for item in flat_files:
+                source = root_resolved.joinpath(*PurePosixPath(item["path"]).parts)
+                archive.write(source, item["path"])
+        temp_output.replace(output)
+    finally:
+        if temp_output.exists():
+            temp_output.unlink()
+    return sha256_file(output)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    build_cmd = commands.add_parser("build", help="build a .nexpak archive")
+    build_cmd.add_argument("--descriptor", required=True, type=Path)
+    build_cmd.add_argument("--root", required=True, type=Path)
+    build_cmd.add_argument("--output", required=True, type=Path)
+    verify_cmd = commands.add_parser("verify", help="verify a .nexpak archive")
+    verify_cmd.add_argument("--package", required=True, type=Path)
+    verify_cmd.add_argument("--expected-sha256", required=True)
+
+    args = parser.parse_args()
+    try:
+        if args.command == "build":
+            digest = build_archive(args.descriptor, args.root, args.output)
+            summary = verify_archive(args.output, digest)
+            print(json.dumps(summary, indent=2))
+            print(f"Trusted release digest (publish out-of-band): {digest}")
+        else:
+            print(json.dumps(verify_archive(args.package, args.expected_sha256), indent=2))
+        return 0
+    except (OSError, PackError, zipfile.BadZipFile) as error:
+        print(f"runtime-pack error: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
