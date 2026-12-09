@@ -22,8 +22,6 @@ VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
 COMPONENTS = {
     "box64": ("box64", "host-native"),
     "wine": ("wine-wow64", "box64-guest"),
-    "dxvk": ("dxvk", "data-only"),
-    "vkd3d-proton": ("vkd3d-proton", "data-only"),
 }
 
 
