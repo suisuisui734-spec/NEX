@@ -182,6 +182,19 @@ class RuntimePackTests(unittest.TestCase):
         with self.assertRaisesRegex(PackError, "undeclared"):
             verify_archive(altered, altered_digest)
 
+    def test_rejects_rootfs_symlink_that_escapes_guest_root(self):
+        escape = self.rootfs / "usr/lib/escape"
+        escape.symlink_to("../../../outside")
+        with self.assertRaisesRegex(PackError, "symlink escapes the guest root"):
+            self.build()
+
+    def test_allows_safe_relative_rootfs_symlink(self):
+        safe = self.rootfs / "usr/lib/libc-alias.so"
+        safe.symlink_to("../../etc/os-release")
+        digest = self.build()
+        result = verify_archive(self.package, digest)
+        self.assertEqual(result["pack_id"], "nex-test-runtime")
+
     def test_rejects_special_files(self):
         fifo = self.rootfs / "unsupported.pipe"
         os.mkfifo(fifo)
