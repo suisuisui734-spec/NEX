@@ -34,7 +34,7 @@ curl --fail --location --retry 3 --retry-delay 2 --silent --show-error "${WINE_U
 printf '%s  %s\n' "${WINE_SHA}" "${SOURCE_ARCHIVE}" | sha256sum --check
 tar -xJf "${SOURCE_ARCHIVE}" --strip-components=1 -C "${SOURCE_DIR}"
 # Wine release tarballs identify the release as "Wine 11.0" in VERSION.
-grep -Eq "^(Wine )?${WINE_VERSION}$" "${SOURCE_DIR}/VERSION" ||
+grep -Eq "^(Wine version |Wine )?${WINE_VERSION}$" "${SOURCE_DIR}/VERSION" ||
   fail "Wine source version mismatch: $(cat "${SOURCE_DIR}/VERSION") (expected ${WINE_VERSION})."
 
 cd "${SOURCE_DIR}"
