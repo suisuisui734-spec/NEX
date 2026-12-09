@@ -28,6 +28,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nex-debian-bookworm-glibc-arm64
-          path: build/nex-debian-bookworm-glibc-arm64/
+          path: |
+            build/nex-debian-bookworm-glibc-arm64/nex-debian-bookworm-glibc-arm64.tar.zst
+            build/nex-debian-bookworm-glibc-arm64/nex-debian-bookworm-glibc-arm64.tar.zst.sha256
+            build/nex-debian-bookworm-glibc-arm64/rootfs-manifest.json
+            build/nex-debian-bookworm-glibc-arm64/rootfs-packages.tsv
           if-no-files-found: error
           retention-days: 30

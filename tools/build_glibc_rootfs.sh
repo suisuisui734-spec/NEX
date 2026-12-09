@@ -108,7 +108,7 @@ if grep -E '^(mesa|mesa-vulkan|libvulkan-mesa|turnip)' "${PACKAGE_LIST}"; then
 fi
 
 SOURCE_DATE_EPOCH="$(date -u -d '2026-12-09T00:00:00Z' +%s)"
-tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime \
+"${SUDO[@]}" tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime \
   --numeric-owner --owner=0 --group=0 --mtime="@${SOURCE_DATE_EPOCH}" \
   -I 'zstd -19 -T1' -cf "${ARCHIVE}" -C "${OUT_DIR}" rootfs
 
