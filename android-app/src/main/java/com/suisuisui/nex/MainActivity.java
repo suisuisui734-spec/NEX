@@ -28,6 +28,8 @@ public final class MainActivity extends Activity {
     private long processHandle = 0L;
     private final ExecutorService runtimePackExecutor = Executors.newSingleThreadExecutor();
 
+    private EditText prootPath;
+    private EditText rootfsPath;
     private EditText box64Path;
     private EditText winePath;
     private EditText prefixPath;
@@ -88,8 +90,8 @@ public final class MainActivity extends Activity {
         TextView explanation = new TextView(this);
         explanation.setText(
                 "ARM64 runtime bridge • Mali-first Vulkan detection\n" +
-                "Import a trusted .nexpak runtime pack, then select an existing Wine prefix " +
-                "and game executable. Runtime binaries are not bundled in this APK."
+                "Import a trusted PRoot + glibc-rootfs .nexpak package. The Android " +
+                "PRoot launch bridge is still under development, so game execution is disabled."
         );
         explanation.setTextSize(12.0f);
         explanation.setPadding(2, 8, 2, 10);
@@ -101,11 +103,17 @@ public final class MainActivity extends Activity {
         packStatusView = addLabel(content, "No runtime pack imported in this session.");
         installPackButton.setOnClickListener(view -> chooseRuntimePack());
 
-        addLabel(content, "Box64 executable (filled after successful import)");
-        box64Path = addPathField(content, "/private/runtime/path/box64");
+        addLabel(content, "PRoot Android executable");
+        prootPath = addPathField(content, "/private/runtime/path/proot");
 
-        addLabel(content, "Wine x86_64 ELF (filled after successful import)");
-        winePath = addPathField(content, "/private/runtime/path/wine64");
+        addLabel(content, "Linux glibc rootfs");
+        rootfsPath = addPathField(content, "/private/runtime/path/rootfs");
+
+        addLabel(content, "Box64 AArch64 glibc binary (inside rootfs)");
+        box64Path = addPathField(content, "/private/runtime/path/rootfs/usr/local/bin/box64");
+
+        addLabel(content, "Wine x86_64 guest binary (inside rootfs)");
+        winePath = addPathField(content, "/private/runtime/path/rootfs/opt/wine/bin/wine64");
 
         restoreInstalledRuntimePaths();
 
@@ -156,9 +164,12 @@ public final class MainActivity extends Activity {
         environmentOverrides.setHint("DXVK_ASYNC=1");
         content.addView(environmentOverrides);
 
-        Button launchButton = addButton(content, "Launch through NEX");
+        Button launchButton = addButton(content, "Game launch — PRoot bridge pending");
         Button pollButton = addButton(content, "Check process");
         Button stopButton = addButton(content, "Stop process");
+        launchButton.setEnabled(false);
+        pollButton.setEnabled(false);
+        stopButton.setEnabled(false);
 
         statusView = new TextView(this);
         statusView.setTextSize(12.0f);
@@ -179,9 +190,14 @@ public final class MainActivity extends Activity {
 
     private void restoreInstalledRuntimePaths() {
         SharedPreferences preferences = getSharedPreferences(PREFS_RUNTIME, MODE_PRIVATE);
+        String proot = preferences.getString("proot", "");
+        String rootfs = preferences.getString("rootfs", "");
         String box64 = preferences.getString("box64", "");
         String wine = preferences.getString("wine", "");
-        if (isExecutableFile(box64) && isExecutableFile(wine)) {
+        if (isExecutableFile(proot) && new File(rootfs).isDirectory() &&
+                isExecutableFile(box64) && isExecutableFile(wine)) {
+            prootPath.setText(proot);
+            rootfsPath.setText(rootfs);
             box64Path.setText(box64);
             winePath.setText(wine);
         } else {
@@ -235,17 +251,24 @@ public final class MainActivity extends Activity {
                         getApplicationContext(), source, expectedDigest);
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
+                    prootPath.setText(pack.prootExecutable.getAbsolutePath());
+                    rootfsPath.setText(pack.rootfsDirectory.getAbsolutePath());
                     box64Path.setText(pack.box64Executable.getAbsolutePath());
                     winePath.setText(pack.wineExecutable.getAbsolutePath());
                     getSharedPreferences(PREFS_RUNTIME, MODE_PRIVATE).edit()
+                            .putString("proot", pack.prootExecutable.getAbsolutePath())
+                            .putString("rootfs", pack.rootfsDirectory.getAbsolutePath())
                             .putString("box64", pack.box64Executable.getAbsolutePath())
                             .putString("wine", pack.wineExecutable.getAbsolutePath())
                             .apply();
                     packStatusView.setText(
                             "Installed " + pack.packId + " v" + pack.version +
                             " • " + pack.fileCount + " verified files\n" +
-                            "Box64: AArch64/Bionic\nWine: x86_64 guest ELF\n" +
-                            "Runtime files are in private app storage."
+                            "PRoot: Android ARM64/Bionic\n" +
+                            "Box64: AArch64/glibc inside Linux rootfs\n" +
+                            "Wine: x86_64 Linux guest ELF\n" +
+                            "Import and verification succeeded. Game launch remains disabled " +
+                            "until the PRoot process bridge is implemented."
                     );
                 });
             } catch (Exception error) {
@@ -319,59 +342,11 @@ public final class MainActivity extends Activity {
     }
 
     private void launchGame() {
-        if (runtimeHandle == 0L || NexBridge.runtimeState(runtimeHandle) != 2) {
-            statusView.setText("Initialize NEX runtime before launching.");
-            return;
-        }
-        if (processHandle != 0L) {
-            statusView.setText("A process is already tracked. Check or stop it first.");
-            return;
-        }
-
-        String boxPath = box64Path.getText().toString().trim();
-        String wineBinary = winePath.getText().toString().trim();
-        if (!isExecutableFile(boxPath) || !isExecutableFile(wineBinary)) {
-            statusView.setText("Import a verified runtime pack and check its executable files.");
-            return;
-        }
-
-        String[][] environment = parseEnvironment();
-        if (environment == null) return;
-
-        try {
-            NexBridge.LaunchResult result = NexBridge.launchCompatibility(
-                    boxPath,
-                    wineBinary,
-                    prefixPath.getText().toString().trim(),
-                    gamePath.getText().toString().trim(),
-                    workingDirectory.getText().toString().trim(),
-                    parseLines(gameArguments),
-                    environment[0],
-                    environment[1],
-                    runtimeKind.getSelectedItemPosition(),
-                    prefixArchitecture.getSelectedItemPosition(),
-                    true
-            );
-
-            if (!result.success()) {
-                statusView.setText(
-                        "Launch rejected.\n" +
-                        "Compatibility error: " + result.compatibilityError + "\n" +
-                        "Process error: " + result.launchError + "\n" +
-                        "System error: " + result.systemError + "\n" +
-                        "Check absolute paths, Android binary compatibility, permissions and prefix."
-                );
-                return;
-            }
-
-            processHandle = result.handle;
-            statusView.setText("NEX started process. Handle: " + processHandle +
-                    "\nUse Check process to inspect its status.");
-        } catch (UnsatisfiedLinkError error) {
-            statusView.setText("Native launch API unavailable: " + error.getMessage());
-        } catch (RuntimeException error) {
-            statusView.setText("Launch error: " + error.getMessage());
-        }
+        statusView.setText(
+                "Game launch is disabled until the PRoot-based Linux/glibc execution " +
+                "bridge is implemented. Directly starting a Linux Box64 binary from " +
+                "the Android/Bionic process is not a valid substitute."
+        );
     }
 
     private void checkProcess() {
