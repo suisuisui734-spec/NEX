@@ -57,6 +57,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Wine build script syntax
+        run: bash -n tools/build_wine_x86_64.sh
       - name: Build Wine 11 WoW64 in Debian Bookworm amd64
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
