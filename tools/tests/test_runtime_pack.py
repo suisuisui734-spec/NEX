@@ -106,7 +106,7 @@ class RuntimePackTests(unittest.TestCase):
             for entry in source.infolist():
                 payload = source.read(entry.filename)
                 if entry.filename == "components/wine/bin/wine64":
-                    payload = b"tampered" + payload
+                    payload = bytes([payload[0] ^ 0x01]) + payload[1:]
                 target.writestr(entry.filename, payload)
         new_digest = hashlib.sha256(altered.read_bytes()).hexdigest()
         with self.assertRaisesRegex(PackError, "checksum mismatch"):
