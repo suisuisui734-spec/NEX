@@ -79,7 +79,7 @@ The following is a structural example. Replace the version labels and file list 
 
 This is a pack-builder descriptor. tools/runtime_pack.py build reads the source paths beneath a staging root and generates size_bytes and sha256 for every file. Those generated fields are required in the final archive manifest.
 
-Optional data-only components use IDs dxvk and vkd3d-proton, kinds with the same names, and execution: data-only. They contain files but have no executable entrypoint.
+Format version 1 accepts only the required Box64 and Wine components. DXVK and VKD3D-Proton are intentionally not accepted yet: the graphics integration and device validation must exist before those payloads can be activated.
 
 ## Build and verify
 
