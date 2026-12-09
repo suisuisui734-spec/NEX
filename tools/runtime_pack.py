@@ -118,11 +118,17 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
             raise PackError(f"component {component_id} files must be an array")
         if not files and component_id not in ("box64", "wine"):
             raise PackError(f"component {component_id} must list files")
+        if component_id in ("box64", "wine") and files:
+            raise PackError(f"{component_id} is metadata-only; its executable must be owned by rootfs")
         component_paths: set[str] = set()
         for item in files:
             if not isinstance(item, dict):
                 raise PackError("file record must be an object")
             path = safe_path(item.get("path"))
+            if component_id == "rootfs" and not path.startswith("rootfs/"):
+                raise PackError("rootfs component files must live under rootfs/")
+            if component_id == "proot" and path.startswith("rootfs/"):
+                raise PackError("PRoot host files must stay outside rootfs/")
             if path == "manifest.json" or path in seen_paths:
                 raise PackError(f"duplicate or reserved package path: {path}")
             seen_paths.add(path)
