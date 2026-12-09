@@ -81,12 +81,7 @@ echo "[NEX] Downloading pinned Termux PRoot source $PROOT_VERSION"
 download_verified "$PROOT_URL" "$WORK_DIR/downloads/$PROOT_ARCHIVE" "$PROOT_SHA256"
 unzip -q "$WORK_DIR/downloads/$PROOT_ARCHIVE" -d "$WORK_DIR/src"
 PROOT_SRC="$WORK_DIR/src/proot-$PROOT_VERSION"
-PATCH_FILE="$ROOT_DIR/patches/proot-ashmem-string-include.patch"
-PATCH_SHA256="cffeac3b74ad39fccf7cb586b2d97573d7a74227b273ec3dc48ad2e71f1b6573"
-echo "[NEX] Verifying local Android source patch"
-printf '%s  %s\n' "$PATCH_SHA256" "$PATCH_FILE" | sha256sum --check
-echo "[NEX] Applying Android ashmem header patch"
-patch --batch --directory="$PROOT_SRC" --strip=1 < "$PATCH_FILE"
+python3 "$ROOT_DIR/tools/patch_proot_android.py" "$PROOT_SRC"
 
 echo "[NEX] Downloading pinned Android shared-memory shim $SHMEM_VERSION"
 download_verified "$SHMEM_URL" "$WORK_DIR/downloads/$SHMEM_ARCHIVE" "$SHMEM_SHA256"

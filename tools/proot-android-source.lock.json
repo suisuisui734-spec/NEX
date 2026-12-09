@@ -35,8 +35,8 @@
   ],
   "local_patches": [
     {
-      "file": "patches/proot-ashmem-string-include.patch",
-      "sha256": "cffeac3b74ad39fccf7cb586b2d97573d7a74227b273ec3dc48ad2e71f1b6573",
+      "file": "tools/patch_proot_android.py",
+      "match_count": 1,
       "reason": "Declare string.h for strcmp and memset in the Android ashmem_memfd extension"
     }
   ],

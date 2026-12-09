@@ -12,7 +12,7 @@ The repository contains:
 - Wine/Proton-Wine-binary launch planning and existing-prefix validation for the host adapter.
 - Android JNI facade and ARM64 debug APK.
 - .nexpak v2 builder/verifier and Android private-storage importer, preserving regular files, directories, symlinks, hardlinks and POSIX permission bits with SHA-256 verification.
-- Pinned-source Android/Bionic PRoot ARM64 cross-build, ELF/interpreter/linkage checks and a downloadable PRoot component artifact.
+- Pinned-source Android/Bionic PRoot ARM64 cross-build, guarded Android-source compatibility patch, ELF/interpreter/linkage checks and a downloadable PRoot component artifact.
 - GitHub Actions for host tests, Android ARM64 compilation, APK packaging, Runtime Pack contract tests and PRoot source builds.
 
 ## Android execution architecture
