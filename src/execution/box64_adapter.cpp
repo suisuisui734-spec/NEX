@@ -171,8 +171,6 @@ Box64LaunchResult launch_box64(const Box64LaunchConfig& config) {
         if (chdir(config.working_directory.c_str()) != 0) {
             _exit(126);
         }
-        for (const auto& variable : config.environment_overrides) {
-        }
         execve(config.box64_path.c_str(), argv.data(), envp.data());
         _exit(127);
     }
