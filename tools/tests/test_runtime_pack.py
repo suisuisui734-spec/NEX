@@ -60,7 +60,7 @@ class RuntimePackTests(unittest.TestCase):
                     "version": "test",
                     "required": True,
                     "execution": "rootfs-data",
-                    "root": "rootfs/lib"
+                    "root": "rootfs"
                 },
                 {
                     "id": "box64",
@@ -70,8 +70,8 @@ class RuntimePackTests(unittest.TestCase):
                     "execution": "proot-host",
                     "host_abi": "aarch64-linux-gnu",
                     "libc": "glibc",
-                    "root": "rootfs/usr/local/bin",
-                    "entrypoint": "rootfs/usr/local/bin/box64"
+                    "entrypoint": "rootfs/usr/local/bin/box64",
+                    "files": []
                 },
                 {
                     "id": "wine",
@@ -80,8 +80,8 @@ class RuntimePackTests(unittest.TestCase):
                     "required": True,
                     "execution": "box64-guest",
                     "guest_abi": "x86_64-linux-gnu",
-                    "root": "rootfs/opt/wine/bin",
-                    "entrypoint": "rootfs/opt/wine/bin/wine64"
+                    "entrypoint": "rootfs/opt/wine/bin/wine64",
+                    "files": []
                 }
             ]
         }
@@ -101,7 +101,7 @@ class RuntimePackTests(unittest.TestCase):
         self.assertEqual(result["pack_id"], "nex-test-runtime")
         self.assertEqual(result["files"], 4)
 
-    def test_builds_component_directory_trees(self):
+    def test_builds_full_rootfs_directory_tree(self):
         digest = self.build()
         result = verify_archive(self.package, digest)
         self.assertEqual(result["files"], 4)
