@@ -36,8 +36,8 @@
       "execution": "proot-host",
       "host_abi": "aarch64-linux-gnu",
       "libc": "glibc",
-      "root": "rootfs/usr/local/bin",
-      "entrypoint": "rootfs/usr/local/bin/box64"
+      "entrypoint": "rootfs/usr/local/bin/box64",
+      "files": []
     },
     {
       "id": "wine",
