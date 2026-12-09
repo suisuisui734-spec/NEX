@@ -50,6 +50,25 @@ def safe_path(value: object) -> str:
     return value
 
 
+def validate_rootfs_symlink_target(path: str, target: str) -> None:
+    """Reject symlink targets that climb above the Linux guest root."""
+    if not path.startswith("rootfs/"):
+        raise PackError(f"rootfs symlink has an invalid object path: {path}")
+    guest_path = path[len("rootfs/"):]
+    parent = PurePosixPath(guest_path).parent
+    candidate = target.lstrip("/") if target.startswith("/") else (parent / target).as_posix()
+    depth = 0
+    for segment in candidate.split("/"):
+        if segment in ("", "."):
+            continue
+        if segment == "..":
+            if depth == 0:
+                raise PackError(f"rootfs symlink escapes the guest root: {path}")
+            depth -= 1
+        else:
+            depth += 1
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -271,6 +290,8 @@ def validate_manifest(manifest: object) -> tuple[dict, list[dict]]:
                     raise PackError(f"invalid link target for {path}")
                 if len(target_value.encode("utf-8")) > MAX_LINK_BYTES or size == 0:
                     raise PackError(f"link target is too large or empty: {path}")
+                if kind == "symlink" and component_id == "rootfs":
+                    validate_rootfs_symlink_target(path, target_value)
                 if kind == "hardlink":
                     safe_target = safe_path(target_value)
                     if component_id != "rootfs" or not safe_target.startswith("rootfs/"):
