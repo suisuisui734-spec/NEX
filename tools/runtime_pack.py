@@ -260,9 +260,37 @@ def build_archive(descriptor_path: Path, root: Path, output: Path) -> str:
     for component in components:
         if not isinstance(component, dict):
             raise PackError("descriptor component must be an object")
-        source_records = component.get("files")
-        if not isinstance(source_records, list):
-            raise PackError("descriptor component files must be an array")
+        if "root" in component and "files" in component:
+            raise PackError("descriptor component must use either root or files, not both")
+
+        source_records: list[dict] = []
+        component_root = component.get("root")
+        if component_root is not None:
+            root_relative = safe_path(component_root)
+            source_directory = root_resolved.joinpath(*PurePosixPath(root_relative).parts)
+            if source_directory.is_symlink():
+                raise PackError(f"component root must not be a symlink: {root_relative}")
+            resolved_directory = source_directory.resolve(strict=True)
+            if root_resolved not in resolved_directory.parents or not resolved_directory.is_dir():
+                raise PackError(f"component root is not a directory inside the staging root: {root_relative}")
+            entrypoint = component.get("entrypoint")
+            for candidate in sorted(resolved_directory.rglob("*")):
+                if candidate.is_symlink():
+                    raise PackError(f"symlinks are not allowed in runtime sources: {candidate}")
+                if candidate.is_dir():
+                    continue
+                resolved = candidate.resolve(strict=True)
+                if root_resolved not in resolved.parents or not resolved.is_file():
+                    raise PackError(f"runtime source escapes staging root: {candidate}")
+                relative = candidate.relative_to(root_resolved).as_posix()
+                executable = relative == entrypoint or bool(resolved.stat().st_mode & 0o111)
+                source_records.append({"path": relative, "executable": executable})
+        else:
+            records = component.get("files")
+            if not isinstance(records, list):
+                raise PackError("descriptor component must declare root or a files array")
+            source_records = records
+
         files_out = []
         for source_record in source_records:
             if not isinstance(source_record, dict):
@@ -281,7 +309,10 @@ def build_archive(descriptor_path: Path, root: Path, output: Path) -> str:
                 "sha256": sha256_file(resolved),
                 "executable": source_record.get("executable", False),
             })
-        normalized = {key: value for key, value in component.items() if key != "files"}
+        normalized = {
+            key: value for key, value in component.items()
+            if key not in ("files", "root")
+        }
         normalized["files"] = files_out
         manifest["components"].append(normalized)
 
