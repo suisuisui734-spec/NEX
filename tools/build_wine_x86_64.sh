@@ -64,9 +64,16 @@ grep -q "wine-${WINE_VERSION}" "${OUT_DIR}/wine-version.txt" || fail "Wine --ver
 
 : > "${DEPS_LIST}"
 is_elf_file() {
-  local magic=""
-  IFS= read -r -N 4 magic < "$1" || true
-  [[ "${magic}" == 
+  local magic
+  magic="$(od -An -N4 -tx1 "$1" | tr -d '[:space:]')"
+  [[ "$magic" == "7f454c46" ]]
+}
+while IFS= read -r -d '' candidate; do
+  # Wine installs static archives beside ELF objects; only scan real ELF files.
+  if is_elf_file "${candidate}"; then
+    LD_LIBRARY_PATH="/opt/wine/lib:/opt/wine/lib/wine/x86_64-unix" lddtree -l "${candidate}" >> "${DEPS_LIST}"
+  fi
+done < <(find "${INSTALL_ROOT}/opt/wine" -type f -print0)
 sort -u "${DEPS_LIST}" -o "${DEPS_LIST}"
 python3 "${REPO_ROOT}/tools/copy_elf_dependencies.py" \
   "${INSTALL_ROOT}" "${OVERLAY_ROOT}" "${DEPS_LIST}"
