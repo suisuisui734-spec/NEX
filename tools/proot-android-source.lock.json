@@ -40,6 +40,14 @@
       "reason": "Declare string.h for strcmp and memset in the Android ashmem_memfd extension"
     }
   ],
+  "local_compatibility_sources": [
+    {
+      "file": "tools/talloc_bionic_compat.c",
+      "symbol": "rep_memset_explicit",
+      "license": "LGPL-3.0-or-later",
+      "purpose": "Provide the Bionic fallback symbol required by talloc's static archive"
+    }
+  ],
   "linkage": {
     "talloc": "static",
     "libandroid-shmem": "static",

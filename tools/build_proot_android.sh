@@ -137,7 +137,15 @@ ANSWERS
     make -j"$BUILD_JOBS"
     make install
     cd bin/default
-    "$AR" rcs libtalloc.a talloc*.o
+    # Bionic lacks memset_explicit. talloc's configure fallback references
+    # rep_memset_explicit, so provide Samba's minimal LGPL-compatible fallback
+    # as a separate object in the static archive.
+    "$CC" -O2 -fPIC -D_GNU_SOURCE -c \
+        "$ROOT_DIR/tools/talloc_bionic_compat.c" -o nex_bionic_replace.o
+    "$AR" rcs libtalloc.a talloc*.o nex_bionic_replace.o
+    "$RANLIB" libtalloc.a
+    "$TOOLCHAIN/llvm-nm" --defined-only libtalloc.a | \
+        awk '/ rep_memset_explicit$/{found=1} {print} END{exit !found}'
     install -D -m 0644 libtalloc.a "$PREFIX/lib/libtalloc.a"
 )
 

@@ -59,7 +59,7 @@ GitHub Actions uploads the ARM64 debug APK and the standalone native core artifa
 
 ## PRoot Android component milestone (0.10.0)
 
-NEX now builds the Android/Bionic PRoot executable from the pinned Termux Android source port, together with statically linked libandroid-shmem and talloc dependencies. The build recipe verifies the upstream source archive SHA-256 values, checks the output is ELF64/AArch64 with the Android linker, and rejects unresolved dynamic dependencies on the build-only libraries. The PRoot adapter passes the Termux Android `--ashmem-memfd` option.
+NEX now builds the Android/Bionic PRoot executable from the pinned Termux Android source port, together with statically linked libandroid-shmem and talloc dependencies. The build recipe verifies the upstream source archive SHA-256 values, statically links the Bionic `rep_memset_explicit` compatibility helper required by talloc, checks the output is ELF64/AArch64 with the Android linker, and rejects dynamic dependencies on build-only libraries. The PRoot adapter passes the Termux Android `--ashmem-memfd` option.
 
 The CI artifact is the PRoot host component only. It is not a complete NEX Runtime Pack and does not contain a Linux/glibc rootfs, Box64 or Wine. It has not yet been installed and run on a physical Android device.
 
