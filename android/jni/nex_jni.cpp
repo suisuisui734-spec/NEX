@@ -124,7 +124,7 @@ jstring native_graphics_summary(JNIEnv* env, jclass) noexcept {
 JNINativeMethod methods[] = {
     {const_cast<char*>("nativeCreateRuntime"), const_cast<char*>("()J"),
      reinterpret_cast<void*>(native_create_runtime)},
-    {const_cast<char*>("nativeInitializeRuntime"), const_cast<char*>("(JII ZZ)Z"),
+    {const_cast<char*>("nativeInitializeRuntime"), const_cast<char*>("(JIIZZ)Z"),
      reinterpret_cast<void*>(native_initialize_runtime)},
     {const_cast<char*>("nativeStartRuntime"), const_cast<char*>("(J)Z"),
      reinterpret_cast<void*>(native_start_runtime)},
