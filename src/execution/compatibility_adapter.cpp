@@ -10,7 +10,7 @@ namespace nex {
 namespace {
 
 bool has_embedded_nul(const std::string& value) {
-    return value.find('\\0') != std::string::npos;
+    return value.find('\0') != std::string::npos;
 }
 
 bool is_absolute_path(const std::string& value) {
@@ -90,12 +90,21 @@ CompatibilityLaunchPlan build_compatibility_launch_plan(
         return plan;
     }
 
-    for (const auto& variable : config.environment_overrides) {
+    for (std::size_t index = 0U;
+         index < config.environment_overrides.size(); ++index) {
+        const auto& variable = config.environment_overrides[index];
         if (!valid_environment_name(variable.name) ||
             has_embedded_nul(variable.value) ||
-            reserved_environment_name(variable.name)) {
+            reserved_environment_name(variable.name) ||
+            (config.disable_wine_debug && variable.name == "WINEDEBUG")) {
             plan.error = CompatibilityError::InvalidEnvironment;
             return plan;
+        }
+        for (std::size_t previous = 0U; previous < index; ++previous) {
+            if (config.environment_overrides[previous].name == variable.name) {
+                plan.error = CompatibilityError::InvalidEnvironment;
+                return plan;
+            }
         }
     }
 
