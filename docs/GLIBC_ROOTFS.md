@@ -31,7 +31,7 @@ sudo apt-get install -y debootstrap debian-archive-keyring zstd binutils
 bash tools/build_glibc_rootfs.sh
 \`\`\`
 
-The script checks the host architecture, verifies the Debian archive keyring, bootstraps only from the pinned snapshot, executes the guest shell and glibc loader, checks AArch64 ELF metadata and package architectures, and rejects special filesystem objects unsupported by NEX Runtime Pack v2.
+The script checks the host architecture, verifies the Debian archive keyring, bootstraps only from the pinned snapshot, executes the guest shell and glibc loader, checks AArch64 ELF metadata and package architectures, removes only the standard character devices in guest `/dev` that are replaced by NEX's Android `/dev` bind mount, and rejects all other special filesystem objects unsupported by Runtime Pack v2.
 
 The output directory is:
 

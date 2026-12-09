@@ -48,5 +48,6 @@
   "notes": [
     "Bookworm is a conservative glibc compatibility baseline for Android/Linux kernels.",
     "This artifact is a glibc rootfs base only; Box64 and Wine remain separate build stages."
-  ]
+  ],
+  "device_nodes": "standard guest /dev character nodes omitted because PRoot binds Android /dev at launch"
 }

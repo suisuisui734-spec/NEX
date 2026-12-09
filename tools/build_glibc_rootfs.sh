@@ -72,7 +72,18 @@ readelf -l "${DASH}" | grep -Fq '/lib/ld-linux-aarch64.so.1' || fail "Unexpected
 readelf -h "${LOADER}" | grep -Eq 'Machine:[[:space:]]+AArch64' || fail "glibc loader is not AArch64."
 "${SUDO[@]}" chroot "${ROOTFS}" /lib/ld-linux-aarch64.so.1 --list /bin/sh
 
-# Runtime Pack v2 cannot represent device nodes, FIFOs or sockets; fail rather than flatten them.
+# PRoot binds Android /dev over this guest directory at launch. Remove only the
+# known base-system character devices covered by that bind; reject unknown ones.
+for node in null console full urandom ptmx random tty zero; do
+  path="${ROOTFS}/dev/${node}"
+  if [[ -c "${path}" ]]; then
+    "${SUDO[@]}" rm -f -- "${path}"
+  elif [[ -e "${path}" && ! -L "${path}" ]]; then
+    fail "Unexpected non-symlink object in guest /dev: ${path}"
+  fi
+done
+
+# Runtime Pack v2 cannot represent any remaining device nodes, FIFOs or sockets.
 python3 - "${ROOTFS}" <<'PY'
 import os, stat, sys
 root = os.path.abspath(sys.argv[1])
@@ -127,7 +138,8 @@ data = {
     "mesa_driver_included": False, "turnip_included": False,
     "mali_vendor_driver_included": False
   },
-  "scope": "glibc guest base only; Box64 and Wine are not included"
+  "scope": "glibc guest base only; Box64 and Wine are not included",
+  "device_nodes": "standard guest /dev character nodes omitted; PRoot supplies Android /dev at launch"
 }
 with open(out_path, "w", encoding="utf-8", newline="\n") as stream:
     json.dump(data, stream, indent=2, sort_keys=True)
