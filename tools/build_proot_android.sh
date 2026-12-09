@@ -28,7 +28,7 @@ ANDROID_APP_ID="com.suisuisui.nex"
 if [ -n "$NEX_ANDROID_API_LEVEL" ]; then ANDROID_API_LEVEL="$NEX_ANDROID_API_LEVEL"; fi
 if [ -n "$NEX_BUILD_JOBS" ]; then BUILD_JOBS="$NEX_BUILD_JOBS"; fi
 if [ -n "$NEX_ANDROID_APP_ID" ]; then ANDROID_APP_ID="$NEX_ANDROID_APP_ID"; fi
-if ! python3 -c 'import re,sys; sys.exit(0 if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+", sys.argv[1]) else 1)' "$ANDROID_APP_ID"; then
+if ! python3 -c 'import re,sys; sys.exit(0 if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+", sys.argv[1]) else 1)' "$ANDROID_APP_ID"; then
     echo "NEX_ANDROID_APP_ID is not a valid Android application id." >&2
     exit 2
 fi
