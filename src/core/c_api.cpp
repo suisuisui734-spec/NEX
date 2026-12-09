@@ -1,11 +1,19 @@
 #include "nex/nex.h"
 #include "nex/core/runtime.hpp"
+#include "nex/execution/compatibility_adapter.hpp"
 #include "nex/graphics/vulkan_probe.hpp"
 
+#include <chrono>
+#include <csignal>
 #include <cstdio>
+#include <limits>
 #include <new>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace {
+
 struct NexHandle {
     nex::Runtime runtime;
 };
@@ -13,6 +21,94 @@ struct NexHandle {
 struct NexGraphicsProbeHandle {
     nex::VulkanProbeResult result;
 };
+
+struct NexProcessHandle {
+    nex::ProcessHandle process;
+    bool completed{false};
+    nex::ProcessWaitResult last_result{};
+};
+
+constexpr std::size_t kMaxGameArguments = 1024U;
+constexpr std::size_t kMaxEnvironmentEntries = 128U;
+constexpr std::size_t kMaxStringLength = 32768U;
+
+bool copy_c_string(const char* source, std::string& destination) {
+    if (source == nullptr) return false;
+    const std::size_t length = std::char_traits<char>::length(source);
+    if (length == 0U || length > kMaxStringLength) return false;
+    destination.assign(source, length);
+    return true;
+}
+
+void set_process_result(
+    const NexProcessHandle& handle,
+    NexProcessResult* out_result) {
+    if (out_result == nullptr) return;
+    out_result->exit_code = handle.last_result.exit_code;
+    out_result->termination_signal = handle.last_result.termination_signal;
+    out_result->system_error = handle.last_result.system_error;
+}
+
+int update_process(
+    NexProcessHandle& handle,
+    std::uint64_t timeout_ms,
+    NexProcessResult* out_result) {
+    if (handle.completed) {
+        set_process_result(handle, out_result);
+        return 1;
+    }
+    if (!handle.process.valid()) {
+        if (out_result != nullptr) {
+            *out_result = NexProcessResult{-1, 0, 22};
+        }
+        return -1;
+    }
+
+    const auto waited = nex::wait_for_process(handle.process, timeout_ms);
+    if (waited.completed) {
+        handle.completed = true;
+        handle.last_result = waited;
+        set_process_result(handle, out_result);
+        return 1;
+    }
+    if (waited.system_error != 0) {
+        handle.last_result = waited;
+        set_process_result(handle, out_result);
+        return -1;
+    }
+    if (out_result != nullptr) {
+        *out_result = NexProcessResult{-1, 0, 0};
+    }
+    return 0;
+}
+
+void stop_and_reap(NexProcessHandle& handle) {
+    if (handle.completed || !handle.process.valid()) return;
+
+    auto status = nex::wait_for_process(handle.process, 0U);
+    if (status.completed) {
+        handle.completed = true;
+        handle.last_result = status;
+        return;
+    }
+    if (!handle.process.valid()) return;
+
+    (void)nex::terminate_process(handle.process, SIGTERM);
+    status = nex::wait_for_process(handle.process, 750U);
+    if (status.completed || !handle.process.valid()) {
+        handle.completed = true;
+        handle.last_result = status;
+        return;
+    }
+
+    (void)nex::terminate_process(handle.process, SIGKILL);
+    status = nex::wait_for_process(handle.process, 1500U);
+    if (status.completed) {
+        handle.completed = true;
+        handle.last_result = status;
+    }
+}
+
 } // namespace
 
 extern "C" {
@@ -105,6 +201,147 @@ int nex_graphics_device_get(
     out_device->supports_timeline_semaphore = source.supports_timeline_semaphore;
     out_device->supports_descriptor_indexing = source.supports_descriptor_indexing;
     return 1;
+}
+
+void* nex_compatibility_launch(
+    const NexCompatibilityLaunchConfig* config,
+    unsigned int* out_compatibility_error,
+    unsigned int* out_launch_error,
+    int* out_system_error) {
+    if (out_compatibility_error != nullptr) *out_compatibility_error = 0U;
+    if (out_launch_error != nullptr) *out_launch_error = 0U;
+    if (out_system_error != nullptr) *out_system_error = 0;
+
+    if (config == nullptr ||
+        config->runtime_kind > NEX_RUNTIME_PROTON_WINE_BINARY ||
+        config->prefix_architecture > NEX_PREFIX_WIN64 ||
+        config->game_argument_count > kMaxGameArguments ||
+        config->environment_count > kMaxEnvironmentEntries ||
+        (config->game_argument_count > 0U && config->game_arguments == nullptr) ||
+        (config->environment_count > 0U &&
+         (config->environment_names == nullptr ||
+          config->environment_values == nullptr))) {
+        if (out_compatibility_error != nullptr) {
+            *out_compatibility_error =
+                static_cast<unsigned int>(nex::CompatibilityError::InvalidPath);
+        }
+        return nullptr;
+    }
+
+    try {
+        nex::CompatibilityConfig value{};
+        value.runtime_kind = static_cast<nex::CompatibilityRuntimeKind>(config->runtime_kind);
+        value.prefix_architecture = static_cast<nex::PrefixArchitecture>(
+            config->prefix_architecture);
+        if (!copy_c_string(config->box64_path, value.box64_path) ||
+            !copy_c_string(config->wine_binary_path, value.runtime_wine_binary_path) ||
+            !copy_c_string(config->prefix_path, value.prefix_path) ||
+            !copy_c_string(config->windows_executable, value.windows_executable) ||
+            !copy_c_string(config->working_directory, value.working_directory)) {
+            if (out_compatibility_error != nullptr) {
+                *out_compatibility_error =
+                    static_cast<unsigned int>(nex::CompatibilityError::InvalidPath);
+            }
+            return nullptr;
+        }
+
+        value.disable_wine_debug = config->disable_wine_debug;
+        value.game_arguments.reserve(config->game_argument_count);
+        for (std::size_t index = 0U; index < config->game_argument_count; ++index) {
+            std::string argument;
+            if (config->game_arguments[index] == nullptr ||
+                std::char_traits<char>::length(config->game_arguments[index]) >
+                    kMaxStringLength) {
+                if (out_compatibility_error != nullptr) {
+                    *out_compatibility_error =
+                        static_cast<unsigned int>(nex::CompatibilityError::InvalidEnvironment);
+                }
+                return nullptr;
+            }
+            argument = config->game_arguments[index];
+            value.game_arguments.emplace_back(std::move(argument));
+        }
+
+        value.environment_overrides.reserve(config->environment_count);
+        for (std::size_t index = 0U; index < config->environment_count; ++index) {
+            std::string name;
+            std::string variable_value;
+            if (!copy_c_string(config->environment_names[index], name) ||
+                !copy_c_string(config->environment_values[index], variable_value)) {
+                if (out_compatibility_error != nullptr) {
+                    *out_compatibility_error =
+                        static_cast<unsigned int>(nex::CompatibilityError::InvalidEnvironment);
+                }
+                return nullptr;
+            }
+            value.environment_overrides.push_back(
+                nex::ProcessEnvironmentVariable{std::move(name), std::move(variable_value)});
+        }
+
+        auto* process = new (std::nothrow) NexProcessHandle{};
+        if (process == nullptr) return nullptr;
+
+        const auto launched = nex::launch_compatibility(value);
+        if (!launched.success()) {
+            if (out_compatibility_error != nullptr) {
+                *out_compatibility_error =
+                    static_cast<unsigned int>(launched.compatibility_error);
+            }
+            if (out_launch_error != nullptr) {
+                *out_launch_error =
+                    static_cast<unsigned int>(launched.process_result.error);
+            }
+            if (out_system_error != nullptr) {
+                *out_system_error = launched.process_result.system_error;
+            }
+            delete process;
+            return nullptr;
+        }
+
+        process->process = launched.process_result.process;
+        return process;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+int nex_process_poll(void* process_handle, NexProcessResult* out_result) {
+    if (process_handle == nullptr) return -1;
+    try {
+        return update_process(*static_cast<NexProcessHandle*>(process_handle), 0U, out_result);
+    } catch (...) {
+        return -1;
+    }
+}
+
+int nex_process_wait(
+    void* process_handle,
+    uint64_t timeout_ms,
+    NexProcessResult* out_result) {
+    if (process_handle == nullptr ||
+        timeout_ms > static_cast<uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return -1;
+    }
+    try {
+        return update_process(
+            *static_cast<NexProcessHandle*>(process_handle), timeout_ms, out_result);
+    } catch (...) {
+        return -1;
+    }
+}
+
+int nex_process_terminate(void* process_handle) {
+    if (process_handle == nullptr) return 0;
+    auto& handle = *static_cast<NexProcessHandle*>(process_handle);
+    if (handle.completed || !handle.process.valid()) return 0;
+    return nex::terminate_process(handle.process, SIGTERM) ? 1 : 0;
+}
+
+void nex_process_destroy(void* process_handle) {
+    if (process_handle == nullptr) return;
+    auto* handle = static_cast<NexProcessHandle*>(process_handle);
+    stop_and_reap(*handle);
+    delete handle;
 }
 
 } // extern "C"
