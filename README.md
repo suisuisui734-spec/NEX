@@ -54,9 +54,14 @@ Only the generic Vulkan loader is included. Mesa, Turnip and a Mali vendor drive
 
 This is a Linux/glibc rootfs base, **not** a complete \`.nexpak\`: Box64 and x86_64 Wine have not yet been built or included. See \`docs/GLIBC_ROOTFS.md\` and workflow \`NEX Linux glibc RootFS ARM64\`.
 
+## Box64 Linux/glibc ARM64 build (0.12.0-dev)
+
+NEX now builds the pinned upstream Box64 revision as a Linux/glibc ARM64 guest component, using Debian Bookworm on a native ARM64 runner. The build enables ARM DynaRec and the PRoot/Android-kernel signal workaround, keeps Box32 disabled for this 64-bit-only stage, and validates ELF64/AArch64, the Bookworm glibc interpreter, resolved dynamic dependencies, and the maximum required GLIBC symbol version.
+
+The downloadable artifact is a rootfs overlay with the Box64 executable, upstream Box64 configuration and upstream x86_64 guest support libraries. It is not an Android/Bionic executable, not an independently installable APK component, and not a complete `.nexpak`. Wine is still not bundled. The `NEX Box64 Linux ARM64 glibc` workflow publishes the component and its ABI diagnostics.
 ## Not yet implemented
 
-- A complete production Linux/glibc rootfs with a verified Box64 and Wine build.
+- A complete production Linux/glibc rootfs with Box64 and Wine integrated and verified together.
 - Linux rootfs owner/group IDs, device nodes, FIFOs and sockets; special filesystem objects are rejected instead of silently flattened.
 - A complete, reproducible PRoot + glibc rootfs + Box64 + Wine runtime pack.
 - Signed runtime catalog and runtime download/update manager.

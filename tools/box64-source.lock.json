@@ -3,12 +3,28 @@
   "format_version": 1,
   "repository": "https://github.com/ptitSeb/box64.git",
   "commit": "3c3aa710ae1513dfb5fe51ab00b572cf26c10834",
-  "target": "generic-linux-arm64-glibc-inside-proot",
+  "target": "aarch64-linux-gnu-inside-android-proot",
+  "build_environment": "Debian 12 Bookworm ARM64, glibc 2.36",
   "cmake_options": [
-    "-D ARM_DYNAREC=ON",
-    "-D CMAKE_BUILD_TYPE=RelWithDebInfo"
+    "-DARM64=ON",
+    "-DARM_DYNAREC=ON",
+    "-DBAD_SIGNAL=ON",
+    "-DBOX32=OFF",
+    "-DBOX32_BINFMT=OFF",
+    "-DCI=ON",
+    "-DCMAKE_BUILD_TYPE=RelWithDebInfo"
   ],
-  "required_abi_check": "AArch64 ELF; required GLIBC symbol versions must be satisfied by the rootfs",
-  "status": "pinned-for-next-stage; not built or bundled in this milestone",
+  "expected_abi": {
+    "elf_class": "ELF64",
+    "elf_machine": "AArch64",
+    "interpreter": "/lib/ld-linux-aarch64.so.1",
+    "maximum_glibc_symbol_abi": "2.36"
+  },
+  "bundle_paths": [
+    "rootfs/usr/local/bin/box64",
+    "rootfs/etc/box64.box64rc",
+    "rootfs/usr/lib/box64-x86_64-linux-gnu"
+  ],
+  "status": "source-pinned; Linux/glibc build and ABI checks run in the NEX Box64 Linux ARM64 workflow",
   "upstream_compile_guide": "https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md"
 }

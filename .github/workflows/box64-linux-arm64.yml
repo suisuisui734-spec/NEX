@@ -1,0 +1,46 @@
+name: NEX Box64 Linux ARM64 glibc
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-box64-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Box64 inside Debian Bookworm ARM64
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+        run: |
+          docker run --rm --platform linux/arm64 \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env NEX_BOX64_BUILD_DIR=/workspace/build/nex-box64-linux-arm64 \
+            --env NEX_BUILD_JOBS=2 \
+            debian:bookworm-slim \
+            sh -lc 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash build-essential cmake python3 git curl ca-certificates binutils file zstd && bash tools/build_box64_linux.sh'
+      - name: Upload Box64 Linux/glibc overlay
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-box64-linux-arm64-glibc
+          path: |
+            build/nex-box64-linux-arm64/nex-box64-linux-arm64.tar.zst
+            build/nex-box64-linux-arm64/nex-box64-linux-arm64.tar.zst.sha256
+            build/nex-box64-linux-arm64/box64-component.json
+            build/nex-box64-linux-arm64/box64-version.txt
+            build/nex-box64-linux-arm64/box64-ldd.txt
+            build/nex-box64-linux-arm64/box64-elf-header.txt
+            build/nex-box64-linux-arm64/box64-elf-program-headers.txt
+            build/nex-box64-linux-arm64/box64-elf-dynamic.txt
+            build/nex-box64-linux-arm64/box64-elf-version-info.txt
+            build/nex-box64-linux-arm64/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
