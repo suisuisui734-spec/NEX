@@ -1,0 +1,33 @@
+{
+  "pack_id": "nex-android-arm64",
+  "version": "0.1.0",
+  "target": {
+    "os": "android",
+    "abi": "arm64-v8a",
+    "libc": "bionic",
+    "min_api": 26
+  },
+  "components": [
+    {
+      "id": "box64",
+      "kind": "box64",
+      "version": "replace-with-pinned-upstream-revision",
+      "required": true,
+      "execution": "host-native",
+      "host_abi": "arm64-v8a",
+      "libc": "bionic",
+      "root": "components/box64",
+      "entrypoint": "components/box64/bin/box64"
+    },
+    {
+      "id": "wine",
+      "kind": "wine-wow64",
+      "version": "replace-with-pinned-wine-build",
+      "required": true,
+      "execution": "box64-guest",
+      "guest_abi": "x86_64-linux-gnu",
+      "root": "components/wine",
+      "entrypoint": "components/wine/bin/wine64"
+    }
+  ]
+}
