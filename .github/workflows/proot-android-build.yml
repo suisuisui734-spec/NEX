@@ -1,0 +1,43 @@
+name: NEX PRoot Android ARM64
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-proot-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "ndk;26.3.11579264"
+
+      - name: Install archive tools
+        run: sudo apt-get update && sudo apt-get install -y zip unzip
+
+      - name: Build pinned Android/Bionic PRoot
+        env:
+          NEX_ANDROID_API_LEVEL: "26"
+          NEX_BUILD_JOBS: "2"
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.3.11579264"
+          bash tools/build_proot_android.sh
+
+      - name: Upload PRoot ARM64 bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-proot-android-arm64
+          path: |
+            build/nex-proot-android-arm64.zip
+            build/proot-android-arm64/**
+          if-no-files-found: error
+          retention-days: 30

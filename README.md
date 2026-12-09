@@ -12,7 +12,8 @@ The repository contains:
 - Wine/Proton-Wine-binary launch planning and existing-prefix validation for the host adapter.
 - Android JNI facade and ARM64 debug APK.
 - .nexpak v2 builder/verifier and Android private-storage importer, preserving regular files, directories, symlinks, hardlinks and POSIX permission bits with SHA-256 verification.
-- GitHub Actions for host tests, Android ARM64 compilation, APK packaging and Runtime Pack contract tests.
+- Pinned-source Android/Bionic PRoot ARM64 cross-build, ELF/interpreter/linkage checks and a downloadable PRoot component artifact.
+- GitHub Actions for host tests, Android ARM64 compilation, APK packaging, Runtime Pack contract tests and PRoot source builds.
 
 ## Android execution architecture
 
@@ -47,7 +48,7 @@ GitHub Actions uploads the ARM64 debug APK and the standalone native core artifa
 
 ## Not yet implemented
 
-- PRoot-based Android process execution and bind-mount orchestration.
+- A complete production Linux/glibc rootfs with a verified Box64 and Wine build.
 - Linux rootfs owner/group IDs, device nodes, FIFOs and sockets; special filesystem objects are rejected instead of silently flattened.
 - A complete, reproducible PRoot + glibc rootfs + Box64 + Wine runtime pack.
 - Signed runtime catalog and runtime download/update manager.
@@ -55,6 +56,14 @@ GitHub Actions uploads the ARM64 debug APK and the standalone native core artifa
 - DXVK/VKD3D activation, graphics surface/swapchain path and Mali-specific game validation.
 - Real Windows game execution tests on an Android device; the PRoot bridge is compiled and unit-tested but has not been exercised against a production runtime on hardware.
 - FPS/frametime/thermal comparisons. No performance gain is claimed before measurement.
+
+## PRoot Android component milestone (0.10.0)
+
+NEX now builds the Android/Bionic PRoot executable from the pinned Termux Android source port, together with statically linked libandroid-shmem and talloc dependencies. The build recipe verifies the upstream source archive SHA-256 values, checks the output is ELF64/AArch64 with the Android linker, and rejects unresolved dynamic dependencies on the build-only libraries. The PRoot adapter passes the Termux Android `--ashmem-memfd` option.
+
+The CI artifact is the PRoot host component only. It is not a complete NEX Runtime Pack and does not contain a Linux/glibc rootfs, Box64 or Wine. It has not yet been installed and run on a physical Android device.
+
+Build recipe and source pins: `tools/build_proot_android.sh`, `tools/proot-android-source.lock.json`; workflow: `NEX PRoot Android ARM64`.
 
 ## Runtime Pack and launch milestone (0.9.0)
 

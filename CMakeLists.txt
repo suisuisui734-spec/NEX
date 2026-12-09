@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(NEX VERSION 0.9.0 LANGUAGES C CXX)
+project(NEX VERSION 0.10.0 LANGUAGES C CXX)
 
 option(NEX_BUILD_TESTS "Build NEX native unit tests" ON)
 

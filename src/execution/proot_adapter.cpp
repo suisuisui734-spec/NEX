@@ -222,6 +222,7 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
     plan.arguments = {
         "-0",
         "--kill-on-exit",
+        "--ashmem-memfd",
         "-r", rootfs,
         "-b", "/dev",
         "-b", "/proc",

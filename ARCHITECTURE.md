@@ -17,7 +17,7 @@ The intended runtime chain is:
 5. Wine: an x86_64 Linux guest runtime running through Box64.
 6. Windows executable: loaded by Wine.
 
-A direct execve from the Android/Bionic process into a normal Linux/glibc Box64 binary is not a supported substitute for PRoot. The official Box64 compilation guide marks native Termux as experimental and says that build does not run Linux binaries. The Android app now launches an Android/Bionic PRoot executable using fork/execve, passes arguments without shell interpolation, binds the game folder and existing prefix, and maps them to stable guest paths. The chain is PRoot -> glibc rootfs -> Box64 -> Wine -> game EXE. The bridge is unit-tested against a stub executable but has not been validated with a real PRoot build or game on a physical device.
+A direct execve from the Android/Bionic process into a normal Linux/glibc Box64 binary is not a supported substitute for PRoot. The official Box64 compilation guide marks native Termux as experimental and says that build does not run Linux binaries. The Android app now launches an Android/Bionic PRoot executable using fork/execve, passes arguments without shell interpolation, binds the game folder and existing prefix, and maps them to stable guest paths. The chain is PRoot -> glibc rootfs -> Box64 -> Wine -> game EXE. The Android PRoot host component is built from pinned Termux/Bionic sources by CI. The launch bridge enables PRoot's Android `--ashmem-memfd` extension. The produced PRoot ELF is validated for ARM64 and Android's linker, but device execution and the complete Box64/Wine chain remain untested on hardware.
 
 References:
 - https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md#for-termux
@@ -50,7 +50,7 @@ The current sample UI accepts absolute host-side paths for future launch configu
 - Core: lifecycle, validated configuration, diagnostics and stable APIs.
 - Host execution adapter: Box64 process invocation and process lifecycle for host tests/compatible Linux.
 - Android runtime manager: archive integrity checks and private-storage installation.
-- Android execution: PRoot invocation, rootfs bind mounts, game/prefix path mapping and process lifecycle; hardware compatibility remains unverified.
+- Android execution: PRoot invocation, rootfs bind mounts, game/prefix path mapping and process lifecycle; CI builds the pinned Android/Bionic PRoot host binary, while rootfs/Box64/Wine and hardware compatibility remain unverified.
 - Graphics: Vulkan capability detection, Mali-first validation, generic Vulkan fallback.
 - Android bridge: JNI registration, Java facade, process diagnostics and Vulkan summary.
 - Performance telemetry: frame-time, CPU/GPU, memory, shader-stutter and thermal metrics (future).

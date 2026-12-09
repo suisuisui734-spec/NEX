@@ -63,12 +63,12 @@ The Android process adapter launches PRoot directly with an argv array and no sh
 
 It then runs the Box64 guest path, Wine guest path and `/mnt/nex-game/<game.exe>`. The guest environment sets `WINEPREFIX=/mnt/nex-prefix`, `WINEARCH`, `WINEDEBUG=-all`, `HOME=/root` and `TMPDIR=/tmp`. User overrides cannot replace the prefix or core isolation variables.
 
-The PRoot bridge and Android UI controls are implemented and covered by host tests/Android compilation. Those tests use a stub executable for process lifecycle; they do not prove that an actual PRoot binary starts correctly on Android or that the Linux rootfs, Box64, Wine or a game is compatible. There is no production .nexpak or runtime binary payload published by this repository yet.
+The PRoot bridge and Android UI controls are implemented and covered by host tests/Android compilation. The CI workflow `NEX PRoot Android ARM64` also cross-builds the Termux Android/Bionic PRoot source port from pinned archives, statically links its build-time talloc and libandroid-shmem dependencies, and checks the output ELF class, machine, Android interpreter and dynamic dependency list. That artifact is only the PRoot host component; it is not a complete .nexpak. It does not include the Linux/glibc rootfs, Box64 or Wine, and it has not yet been installed and run on a physical device.
 
 ## Build and verify
 
 Prepare a staging directory containing:
-- a PRoot ARM64 Android/Bionic build in `components/proot`;
+- the CI-built PRoot ARM64 Android/Bionic executable in `components/proot`;
 - a full AArch64 Linux/glibc tree under `rootfs`, with Box64 and Wine entrypoints at the descriptor's declared paths.
 
 The builder recursively scans the PRoot and rootfs directories without following symlink directories, records object metadata, and refuses unsupported special files.

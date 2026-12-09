@@ -214,16 +214,17 @@ int main() {
 
     const auto proot_plan = nex::build_proot_launch_plan(proot_config);
     require(proot_plan.valid(), "valid PRoot launch plan is accepted");
-    require(proot_plan.arguments.size() >= 20U, "PRoot argv includes runtime and game arguments");
+    require(proot_plan.arguments.size() >= 21U, "PRoot argv includes runtime and game arguments");
     require(proot_plan.arguments[0] == "-0" &&
             proot_plan.arguments[1] == "--kill-on-exit" &&
-            proot_plan.arguments[2] == "-r",
-            "PRoot argv has isolated root configuration");
-    require(proot_plan.arguments[16] == "/usr/local/bin/box64" &&
-            proot_plan.arguments[17] == "/opt/wine/bin/wine64",
+            proot_plan.arguments[2] == "--ashmem-memfd" &&
+            proot_plan.arguments[3] == "-r",
+            "Android PRoot enables the ashmem/memfd compatibility extension");
+    require(proot_plan.arguments[17] == "/usr/local/bin/box64" &&
+            proot_plan.arguments[18] == "/opt/wine/bin/wine64",
             "PRoot argv executes Box64 then Wine inside the guest root");
-    require(proot_plan.arguments[18] == "/mnt/nex-game/Game With Spaces.exe" &&
-            proot_plan.arguments[19] == "argument with spaces",
+    require(proot_plan.arguments[19] == "/mnt/nex-game/Game With Spaces.exe" &&
+            proot_plan.arguments[20] == "argument with spaces",
             "PRoot argv preserves paths and arguments with spaces");
     require(proot_plan.environment_overrides[0].name == "WINEPREFIX" &&
             proot_plan.environment_overrides[0].value == "/mnt/nex-prefix",
