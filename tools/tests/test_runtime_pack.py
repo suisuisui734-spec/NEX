@@ -21,32 +21,57 @@ class RuntimePackTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        (self.root / "components/box64/bin").mkdir(parents=True)
-        (self.root / "components/wine/bin").mkdir(parents=True)
-        (self.root / "components/box64/bin/box64").write_bytes(elf(183))
-        (self.root / "components/wine/bin/wine64").write_bytes(elf(62))
+        fixtures = {
+            "components/proot/bin/proot": elf(183),
+            "rootfs/lib/ld-linux-aarch64.so.1": elf(183),
+            "rootfs/usr/local/bin/box64": elf(183),
+            "rootfs/opt/wine/bin/wine64": elf(62),
+        }
+        for relative, payload in fixtures.items():
+            destination = self.root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(payload)
+
         self.descriptor = {
             "pack_id": "nex-test-runtime",
             "version": "0.1.0",
             "target": {
                 "os": "android",
                 "abi": "arm64-v8a",
-                "libc": "bionic",
+                "host_libc": "bionic",
+                "runtime_libc": "glibc",
                 "min_api": 26
             },
             "components": [
+                {
+                    "id": "proot",
+                    "kind": "proot-android",
+                    "version": "test",
+                    "required": True,
+                    "execution": "android-native",
+                    "host_abi": "arm64-v8a",
+                    "libc": "bionic",
+                    "root": "components/proot",
+                    "entrypoint": "components/proot/bin/proot"
+                },
+                {
+                    "id": "rootfs",
+                    "kind": "linux-glibc-rootfs",
+                    "version": "test",
+                    "required": True,
+                    "execution": "rootfs-data",
+                    "root": "rootfs/lib"
+                },
                 {
                     "id": "box64",
                     "kind": "box64",
                     "version": "test",
                     "required": True,
-                    "execution": "host-native",
-                    "host_abi": "arm64-v8a",
-                    "libc": "bionic",
-                    "entrypoint": "components/box64/bin/box64",
-                    "files": [
-                        {"path": "components/box64/bin/box64", "executable": True}
-                    ]
+                    "execution": "proot-host",
+                    "host_abi": "aarch64-linux-gnu",
+                    "libc": "glibc",
+                    "root": "rootfs/usr/local/bin",
+                    "entrypoint": "rootfs/usr/local/bin/box64"
                 },
                 {
                     "id": "wine",
@@ -55,10 +80,8 @@ class RuntimePackTests(unittest.TestCase):
                     "required": True,
                     "execution": "box64-guest",
                     "guest_abi": "x86_64-linux-gnu",
-                    "entrypoint": "components/wine/bin/wine64",
-                    "files": [
-                        {"path": "components/wine/bin/wine64", "executable": True}
-                    ]
+                    "root": "rootfs/opt/wine/bin",
+                    "entrypoint": "rootfs/opt/wine/bin/wine64"
                 }
             ]
         }
@@ -72,20 +95,16 @@ class RuntimePackTests(unittest.TestCase):
     def build(self):
         return build_archive(self.descriptor_path, self.root, self.package)
 
-    def test_build_and_verify_valid_arm64_bionic_pack(self):
+    def test_build_and_verify_proot_glibc_pack(self):
         digest = self.build()
         result = verify_archive(self.package, digest)
         self.assertEqual(result["pack_id"], "nex-test-runtime")
-        self.assertEqual(result["files"], 2)
+        self.assertEqual(result["files"], 4)
 
     def test_builds_component_directory_trees(self):
-        for component in self.descriptor["components"]:
-            component["root"] = component["entrypoint"].rsplit("/", 2)[0]
-            component.pop("files")
-        self.descriptor_path.write_text(json.dumps(self.descriptor), encoding="utf-8")
         digest = self.build()
         result = verify_archive(self.package, digest)
-        self.assertEqual(result["files"], 2)
+        self.assertEqual(result["files"], 4)
 
     def test_requires_out_of_band_archive_digest(self):
         self.build()
@@ -93,18 +112,18 @@ class RuntimePackTests(unittest.TestCase):
             verify_archive(self.package, "0" * 64)
 
     def test_rejects_path_traversal(self):
-        self.descriptor["components"][0]["files"][0]["path"] = "../outside"
+        self.descriptor["components"][0]["root"] = "../outside"
         self.descriptor_path.write_text(json.dumps(self.descriptor), encoding="utf-8")
         with self.assertRaisesRegex(PackError, "unsafe archive path"):
             self.build()
 
-    def test_rejects_wrong_box64_host_architecture(self):
-        (self.root / "components/box64/bin/box64").write_bytes(elf(62))
+    def test_rejects_box64_guest_instead_of_aarch64_host(self):
+        (self.root / "rootfs/usr/local/bin/box64").write_bytes(elf(62))
         with self.assertRaisesRegex(PackError, "AArch64 ELF"):
             self.build()
 
     def test_rejects_wrong_wine_guest_architecture(self):
-        (self.root / "components/wine/bin/wine64").write_bytes(elf(183))
+        (self.root / "rootfs/opt/wine/bin/wine64").write_bytes(elf(183))
         with self.assertRaisesRegex(PackError, "x86_64 ELF"):
             self.build()
 
@@ -114,7 +133,7 @@ class RuntimePackTests(unittest.TestCase):
         with zipfile.ZipFile(self.package, "r") as source, zipfile.ZipFile(altered, "w") as target:
             for entry in source.infolist():
                 payload = source.read(entry.filename)
-                if entry.filename == "components/wine/bin/wine64":
+                if entry.filename == "rootfs/opt/wine/bin/wine64":
                     payload = bytes([payload[0] ^ 0x01]) + payload[1:]
                 target.writestr(entry.filename, payload)
         new_digest = hashlib.sha256(altered.read_bytes()).hexdigest()
@@ -122,7 +141,7 @@ class RuntimePackTests(unittest.TestCase):
             verify_archive(altered, new_digest)
 
     def test_rejects_undeclared_files(self):
-        digest = self.build()
+        self.build()
         altered = self.root / "extra-file.nexpak"
         with zipfile.ZipFile(self.package, "r") as source, zipfile.ZipFile(altered, "w") as target:
             for entry in source.infolist():
