@@ -1,5 +1,6 @@
 #include "nex/core/runtime.hpp"
 #include "nex/execution/box64_adapter.hpp"
+#include "nex/execution/compatibility_adapter.hpp"
 #include "nex/graphics/vulkan_probe.hpp"
 #include "nex/nex.h"
 #include <cstdlib>
@@ -7,7 +8,7 @@
 
 static void require(bool condition, const char* message) {
     if (!condition) {
-        std::cerr << "FAIL: " << message << '\n';
+        std::cerr << "FAIL: " << message << std::endl;
         std::exit(EXIT_FAILURE);
     }
 }
@@ -57,6 +58,9 @@ int main() {
     test_launch.windows_executable = "/bin/true";
     test_launch.working_directory = "/tmp";
     test_launch.game_arguments = {"argument with spaces", "--test"};
+    test_launch.environment_overrides = {
+        {"NEX_TEST_ENV", "child-only"}
+    };
     const auto launch_result = nex::launch_box64(test_launch);
     require(launch_result.success(), "process adapter starts an argv-safe child");
     auto process = launch_result.process;
@@ -64,6 +68,59 @@ int main() {
     require(wait_result.completed, "process adapter reaps completed child");
     require(wait_result.exit_code == 0, "process adapter reports child exit code");
     require(!process.valid(), "completed process handle is invalidated");
+
+    nex::CompatibilityConfig compatibility{};
+    compatibility.runtime_kind = nex::CompatibilityRuntimeKind::Wine;
+    compatibility.prefix_architecture = nex::PrefixArchitecture::Win64;
+    compatibility.box64_path = "/bin/true";
+    compatibility.runtime_wine_binary_path = "/bin/true";
+    compatibility.prefix_path = "/tmp";
+    compatibility.windows_executable = "/bin/true";
+    compatibility.working_directory = "/tmp";
+    compatibility.environment_overrides = {
+        {"DXVK_ASYNC", "1"}
+    };
+
+    const auto wine_plan = nex::build_compatibility_launch_plan(compatibility);
+    require(wine_plan.valid(), "Wine compatibility plan validates existing prefix");
+    require(wine_plan.process_config.environment_overrides.size() == 3U,
+            "compatibility plan composes prefix, debug, and user environment");
+    require(wine_plan.process_config.environment_overrides[0].name == "WINEPREFIX" &&
+            wine_plan.process_config.environment_overrides[0].value == "/tmp",
+            "compatibility plan binds WINEPREFIX to the selected prefix");
+    require(wine_plan.process_config.environment_overrides[1].name == "WINEDEBUG" &&
+            wine_plan.process_config.environment_overrides[1].value == "-all",
+            "compatibility plan disables Wine debug logging by default");
+    require(wine_plan.process_config.environment_overrides[2].name == "DXVK_ASYNC",
+            "compatibility plan retains caller environment overrides");
+
+    const auto compatibility_launch = nex::launch_compatibility(compatibility);
+    require(compatibility_launch.success(), "compatibility adapter launches through Box64");
+    auto compatibility_process = compatibility_launch.process_result.process;
+    const auto compatibility_wait =
+        nex::wait_for_process(compatibility_process, 2000U);
+    require(compatibility_wait.completed && compatibility_wait.exit_code == 0,
+            "compatibility child completes successfully");
+
+    compatibility.runtime_kind = nex::CompatibilityRuntimeKind::ProtonWineBinary;
+    const auto proton_plan = nex::build_compatibility_launch_plan(compatibility);
+    require(proton_plan.valid(), "explicit Proton Wine ELF path is accepted");
+    require(proton_plan.runtime_kind ==
+                nex::CompatibilityRuntimeKind::ProtonWineBinary,
+            "Proton runtime identity is retained");
+
+    compatibility.environment_overrides = {
+        {"WINEPREFIX", "/tmp/other-prefix"}
+    };
+    require(nex::build_compatibility_launch_plan(compatibility).error ==
+                nex::CompatibilityError::InvalidEnvironment,
+            "caller cannot override the selected WINEPREFIX");
+
+    compatibility.environment_overrides.clear();
+    compatibility.prefix_path = "/path/that/does/not/exist";
+    require(nex::build_compatibility_launch_plan(compatibility).error ==
+                nex::CompatibilityError::PrefixNotFound,
+            "compatibility adapter rejects a missing prefix");
 #endif
 
     void* graphics = nex_graphics_probe_create();
@@ -90,6 +147,6 @@ int main() {
     require(nex_runtime_stop(handle) == 1, "C ABI stops runtime");
     nex_runtime_destroy(handle);
 
-    std::cout << "NEX core tests passed\n";
+    std::cout << "NEX core tests passed" << std::endl;
     return EXIT_SUCCESS;
 }
