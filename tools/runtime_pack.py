@@ -324,6 +324,16 @@ def _payload_from_archive(archive: zipfile.ZipFile, item: dict) -> bytes:
     return archive.read(_archive_name(item))
 
 
+def _hash_archive_entry(archive: zipfile.ZipFile, name: str) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with archive.open(name, "r") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            size += len(block)
+            digest.update(block)
+    return digest.hexdigest(), size
+
+
 def verify_archive(package: Path, expected_sha256: str) -> dict:
     expected = expected_sha256.lower()
     if not SHA256_RE.fullmatch(expected):
@@ -370,10 +380,11 @@ def verify_archive(package: Path, expected_sha256: str) -> dict:
                 raise PackError(f"missing filesystem object or size mismatch: {item['path']}")
             if (item["type"] == "directory") != info.is_dir():
                 raise PackError(f"directory metadata mismatch: {item['path']}")
-            payload = _payload_from_archive(archive, item)
-            if sha256_bytes(payload) != item["sha256"]:
+            actual_hash, actual_size = _hash_archive_entry(archive, name)
+            if actual_size != item["size_bytes"] or actual_hash != item["sha256"]:
                 raise PackError(f"filesystem object checksum mismatch: {item['path']}")
             if item["type"] in ("symlink", "hardlink"):
+                payload = archive.read(name)
                 if payload.decode("utf-8") != item["link_target"]:
                     raise PackError(f"link payload does not match target metadata: {item['path']}")
 
@@ -381,7 +392,8 @@ def verify_archive(package: Path, expected_sha256: str) -> dict:
         files_by_path = {item["path"]: item for item in files}
         for component_id, machine in (("proot", 183), ("box64", 183), ("wine", 62)):
             item = files_by_path[component_map[component_id]["entrypoint"]]
-            header = _payload_from_archive(archive, item)[:20]
+            with archive.open(_archive_name(item), "r") as stream:
+                header = stream.read(20)
             actual = int.from_bytes(header[18:20], "little") if (
                 len(header) >= 20 and header[:4] == b"\x7fELF" and
                 header[4] == 2 and header[5] == 1
