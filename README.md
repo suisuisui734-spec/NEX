@@ -4,27 +4,27 @@ NEX is an ARM64-first hybrid runtime foundation for Android. Its native C/C++ co
 
 ## Current status
 
-**Native core, graphics probe, Box64 process adapter, and initial Wine/Proton compatibility planning are implemented.** The repository contains a portable C++20 runtime lifecycle core, configuration validation, a C ABI, host unit tests, host CI, an Android-only Vulkan physical-device probe, a POSIX process adapter, and a compatibility adapter that validates an existing prefix and prepares child-process environment settings. It is not yet a complete Android application, bundled Windows runtime, or installable APK. No FPS improvement is claimed until reproducible device benchmarks support it.
+The repository contains a portable C++20 runtime core, configuration validation, a C ABI, Box64 process adapter, initial Wine/Proton compatibility planning, an Android Vulkan physical-device probe, and an Android JNI application bridge. The `android-app` module is an ARM64-only integration smoke-test app that loads `libnex_android.so`, creates/starts/stops the native runtime, and displays a Vulkan device summary. It is not yet a complete game launcher or bundled Windows runtime.
 
-## Design targets
+## Android bridge
 
-- Android arm64-v8a, Android NDK, C++20.
-- Mali-aware graphics policy using the Vulkan driver supplied by Android/the device vendor.
-- Never force Qualcomm Turnip on Mali devices.
-- Upstream-first compatibility components with pinned versions, commits, and license notices.
-- Measured frame-time, CPU/GPU, memory, shader-stutter, and thermal telemetry.
-- Stable interfaces between the native core and future Android/JNI integration.
+- Java facade: `android-app/src/main/java/com/suisuisui/nex/NexBridge.java`.
+- JNI registration: `android/jni/nex_jni.cpp`.
+- Native shared library: `libnex_android.so`.
+- ABI: `arm64-v8a`.
+- Use `NexBridge.createRuntime()`, initialize/start/stop, and always call `destroyRuntime()` exactly once.
+- `graphicsSummary()` returns a JSON snapshot of Vulkan device information.
 
-## Compatibility adapter
+## Build debug APK
 
-The adapter selects an explicit Wine ELF or a Wine ELF supplied by a Proton distribution, validates an existing prefix, sets WINEPREFIX, and applies validated environment overrides only to the child process. It does not create prefixes or download runtimes. Proton mode currently launches the provided Proton-distribution Wine ELF directly; it does not execute Proton's launcher script or implement Steam's complete Proton environment.
+Requires JDK 17, Android SDK, NDK 26.3.11579264, CMake 3.22.1, and Gradle 8.9.
 
-## Box64 process adapter
+```sh
+gradle --no-daemon :android-app:assembleDebug
+```
 
-The adapter validates paths and launches Box64 -> Wine -> Windows executable without shell command construction. Box64 and Wine binaries must be supplied by the runtime packager; this repository does not yet bundle them or configure Wine prefixes.
+The `NEX Android APK` GitHub Actions workflow builds and uploads the debug APK. Release signing is not configured.
 
-## Build and test
+## Compatibility limitations
 
-See BUILDING.md for host and Android ARM64 build commands. See ARCHITECTURE.md for subsystem boundaries and performance constraints. See docs/GRAPHICS_POLICY.md for graphics probe behavior and limitations.
-
-The Android CI workflow builds the native core for arm64-v8a and publishes the static library as a workflow artifact. It does not produce an APK.
+Wine/Proton and Box64 binaries are not bundled yet. Prefix creation, Steam's Proton launcher environment, game deployment, DXVK/VKD3D setup, and actual game testing remain later milestones. No FPS gain is claimed without device benchmarks.
