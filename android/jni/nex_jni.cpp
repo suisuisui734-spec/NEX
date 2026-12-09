@@ -138,7 +138,7 @@ jstring native_graphics_summary(JNIEnv* env, jclass) noexcept {
             if (index != 0U) json << ',';
             const auto& device = result.devices[index];
             json << "{"
-                 << "\"name\":\"" << json_escape(device.name) << "\",
+                 << "\\\"name\\\":\\\"" << json_escape(device.name) << "\\\",";
                  << "\"vendor\":\"" << nex::gpu_vendor_name(device.vendor) << "\","
                  << "\"vendorId\":" << device.vendor_id << ','
                  << "\"deviceId\":" << device.device_id << ','
