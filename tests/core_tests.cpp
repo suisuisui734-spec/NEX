@@ -44,6 +44,21 @@ int main() {
             "host Vulkan probe reports unsupported platform");
 #endif
 
+    void* graphics = nex_graphics_probe_create();
+    require(graphics != nullptr, "C ABI creates graphics probe snapshot");
+#if !defined(__ANDROID__)
+    require(nex_graphics_probe_status(graphics) == NEX_GRAPHICS_UNSUPPORTED_PLATFORM,
+            "C ABI reports host Vulkan probe as unsupported");
+    require(nex_graphics_device_count(graphics) == 0U,
+            "unsupported host probe has no physical devices");
+#endif
+    NexGraphicsDeviceInfo graphics_device{};
+    require(nex_graphics_device_get(graphics, 0U, &graphics_device) == 0,
+            "C ABI rejects an out-of-range graphics device");
+    require(nex_graphics_device_get(graphics, 0U, nullptr) == 0,
+            "C ABI rejects a null graphics output");
+    nex_graphics_probe_destroy(graphics);
+
     void* handle = nex_runtime_create();
     require(handle != nullptr, "C ABI creates runtime handle");
     NexRuntimeConfig c_config{1U, 2U, true, true};
