@@ -13,11 +13,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+extern char** environ;
+
 namespace nex {
 namespace {
 
 bool has_embedded_nul(const std::string& value) {
-    return value.find('\\0') != std::string::npos;
+    return value.find('\0') != std::string::npos;
 }
 
 bool is_absolute_path(const std::string& value) {
@@ -117,6 +119,47 @@ Box64LaunchResult launch_box64(const Box64LaunchConfig& config) {
     }
     argv.push_back(nullptr);
 
+    // Prepare the complete environment before fork so the child only performs
+    // async-signal-safe setup before execve.
+    std::vector<std::string> environment;
+    std::vector<bool> override_applied(config.environment_overrides.size(), false);
+    for (char** current = environ; current != nullptr && *current != nullptr; ++current) {
+        std::string entry(*current);
+        const auto separator = entry.find('=');
+        if (separator == std::string::npos) {
+            continue;
+        }
+        const std::string key = entry.substr(0U, separator);
+        bool replaced = false;
+        for (std::size_t index = 0U;
+             index < config.environment_overrides.size(); ++index) {
+            const auto& variable = config.environment_overrides[index];
+            if (variable.name == key) {
+                environment.emplace_back(variable.name + "=" + variable.value);
+                override_applied[index] = true;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            environment.emplace_back(entry);
+        }
+    }
+    for (std::size_t index = 0U;
+         index < config.environment_overrides.size(); ++index) {
+        if (!override_applied[index]) {
+            const auto& variable = config.environment_overrides[index];
+            environment.emplace_back(variable.name + "=" + variable.value);
+        }
+    }
+
+    std::vector<char*> envp;
+    envp.reserve(environment.size() + 1U);
+    for (auto& entry : environment) {
+        envp.push_back(entry.data());
+    }
+    envp.push_back(nullptr);
+
     const pid_t child = fork();
     if (child < 0) {
         result.error = LaunchError::ForkFailed;
@@ -129,11 +172,8 @@ Box64LaunchResult launch_box64(const Box64LaunchConfig& config) {
             _exit(126);
         }
         for (const auto& variable : config.environment_overrides) {
-            if (setenv(variable.name.c_str(), variable.value.c_str(), 1) != 0) {
-                _exit(125);
-            }
         }
-        execv(config.box64_path.c_str(), argv.data());
+        execve(config.box64_path.c_str(), argv.data(), envp.data());
         _exit(127);
     }
 
