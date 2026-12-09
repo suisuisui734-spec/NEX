@@ -3,43 +3,62 @@
 NEX is an ARM64-first native orchestration and optimization layer for Android. Windows x86/x64 games still require Windows API compatibility (Wine/Proton) and instruction translation (Box64) where host and guest architectures differ.
 
 ## Android integration
-The Android app loads `nex_android` using `System.loadLibrary`. JNI methods are registered explicitly in `JNI_OnLoad`. Runtime lifecycle, graphics-probe, launch and process-control calls cross a C ABI. Java owns opaque runtime/process handles and must release each handle exactly once.
 
-## Compatibility execution path
-The launch path is:
-1. Validate absolute Box64, Wine ELF, prefix, game executable and working-directory paths.
-2. Validate executable permissions and that the prefix directory already exists.
-3. Compose WINEPREFIX, optional WINEDEBUG=-all, and caller environment overrides.
-4. Start Box64 with Wine ELF, game EXE and individual game arguments via execve, without shell interpolation.
-5. Return an opaque process handle for polling, waiting, termination and cleanup.
+The Android app loads nex_android using System.loadLibrary. JNI methods are registered explicitly in JNI_OnLoad. Runtime lifecycle, graphics-probe and status calls cross a C ABI. Java owns opaque runtime/process handles and must release each handle exactly once.
+
+## Correct Android execution architecture
+
+The intended runtime chain is:
+
+1. Android app process: ARM64 Android/Bionic.
+2. PRoot: a native Android/Bionic ARM64 executable.
+3. Linux userspace: an AArch64 glibc rootfs.
+4. Box64: an AArch64 Linux/glibc host executable running inside that rootfs.
+5. Wine: an x86_64 Linux guest runtime running through Box64.
+6. Windows executable: loaded by Wine.
+
+A direct execve from the Android/Bionic process into a normal Linux/glibc Box64 binary is not a supported substitute for PRoot. The official Box64 compilation guide marks native Termux as experimental and says that build does not run Linux binaries. The Android application therefore rejects the old direct Box64-to-Wine process adapter at runtime. The PRoot process adapter, rootfs path binding and guest-path mapping are not yet implemented, so Android game launch remains disabled.
+
+References:
+- https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md#for-termux
+- https://github.com/ptitSeb/box64/discussions/752
+
+## Host compatibility adapter
+
+The existing POSIX Box64 process adapter remains useful for host-side integration tests and compatible Linux environments. It validates absolute paths, executable permissions, existing Wine prefixes and environment overrides, then starts a child using fork/execve without shell interpolation. It does not establish Android Wine compatibility and is not used for Android game execution.
 
 The prefix is not created or mutated. Prefix architecture is supplied as metadata. The Proton mode accepts a Wine ELF from a Proton distribution; it does not invoke the Proton launcher or reproduce Steam's environment.
 
-## Android path and binary constraints
-Paths entered by the sample app must already be absolute and accessible to the app process. The code does not convert Storage Access Framework content URIs into executable paths or copy large game directories. Binary formats, Android linker dependencies, SELinux and execution permissions can prevent arbitrary Linux executables from running on Android. Box64 and Wine must be built/configured for the target Android runtime environment; desktop Linux binaries must not be assumed compatible.
+## Runtime Pack v1
+
+The package installer expects four required roles:
+- proot: Android-native ARM64/Bionic executable.
+- rootfs: complete AArch64 Linux/glibc userspace tree under rootfs/.
+- box64: metadata-only entrypoint pointing to an executable AArch64/glibc file owned by rootfs.
+- wine: metadata-only entrypoint pointing to an executable x86_64 Linux file owned by rootfs.
+
+The importer verifies an out-of-band archive SHA-256, manifest schema, target metadata, declared files, file sizes and SHA-256 values. It extracts only to app-private staging storage, checks the PRoot/Box64/Wine ELF machine values and publishes the version folder only on success.
+
+Important limitation: the current builder and installer support regular files only. They do not preserve Linux rootfs symbolic links, ownership, device nodes or special files. A complete production rootfs package cannot be built until a safe rootfs archive/restore layer is implemented. No distributable runtime pack is published.
+
+## Android path constraints
+
+The current sample UI accepts absolute host-side paths for future launch configuration. It does not convert Storage Access Framework content URIs into executable game paths or copy large game directories. Android scoped storage, PRoot bind mounts, SELinux and execution permissions need a dedicated implementation and on-device validation.
 
 ## Subsystems
+
 - Core: lifecycle, validated configuration, diagnostics and stable APIs.
-- Execution adapter: Box64 process invocation, child environment and process lifecycle.
-- Compatibility adapter: Wine/Proton Wine ELF selection and existing-prefix validation.
+- Host execution adapter: Box64 process invocation and process lifecycle for host tests/compatible Linux.
+- Android runtime manager: archive integrity checks and private-storage installation.
+- Android execution (future): PRoot invocation, rootfs bind mounts, path mapping and Wine-prefix mapping.
 - Graphics: Vulkan capability detection, Mali-first validation, generic Vulkan fallback.
-- Android bridge: JNI registration, Java facade, launch controls and Vulkan summary.
+- Android bridge: JNI registration, Java facade, process diagnostics and Vulkan summary.
 - Performance telemetry: frame-time, CPU/GPU, memory, shader-stutter and thermal metrics (future).
 
 ## Mali policy
+
 Query Vulkan features at runtime. Never force Turnip on Mali or bundle unverified drivers. Prefer the device's system Vulkan implementation and require explicit capability checks.
 
 ## Validation policy
-Host unit tests verify state handling, input validation and process-control contracts. Android CI verifies ARM64 compilation and APK packaging. Actual game compatibility and performance require on-device testing with a verified runtime pack; CI success alone does not establish these.
 
-
-## Runtime pack lifecycle
-The Android Runtime Pack Manager accepts a user-selected ZIP archive and an independently obtained trusted archive SHA-256. It copies the source to app cache, verifies the complete archive digest before opening it, validates the format and target metadata, verifies declared entry sizes and SHA-256 values while extracting, and checks the executable ELF entrypoints. Files are written to an app-private staging directory; the version directory becomes visible only after the full install succeeds.
-
-Format v1 has two required runtime components:
-- Box64 is the AArch64 Android/Bionic host executable.
-- Wine is an x86-64 Linux GNU guest executable launched through Box64.
-
-The manager intentionally does not accept DXVK/VKD3D payloads yet. The graphics runtime path must be implemented and verified before these components are activated. The app stores the installed Box64 and Wine entrypoint paths and restores them from private app preferences.
-
-The archive checksum must come from outside the archive. Per-file checksums alone do not authenticate the publisher because a modified archive could also contain a modified manifest. The current app has no signed package catalog and therefore requires the trusted digest to be supplied during import.
+Host unit tests verify state handling, input validation and process-control contracts. Android CI verifies ARM64 compilation and APK packaging. Runtime Pack tests validate file-integrity and ABI contracts using test ELF fixtures. None of these checks establish that a real Wine build, graphics stack or game is compatible. Actual game compatibility and performance require on-device testing.
