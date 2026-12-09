@@ -385,7 +385,7 @@ def verify_archive(package: Path, expected_sha256: str) -> dict:
             entries[name] = info
 
         manifest_info = entries.get("manifest.json")
-        if manifest_info is None or manifest_info.is_dir() or manifest_info.file_size > 262_144:
+        if manifest_info is None or manifest_info.is_dir() or manifest_info.file_size > MAX_MANIFEST_BYTES:
             raise PackError("manifest.json is missing or too large")
         try:
             manifest = json.loads(archive.read(manifest_info).decode("utf-8"))
@@ -490,7 +490,12 @@ def build_archive(descriptor_path: Path, root: Path, output: Path) -> str:
     temporary = output.with_suffix(output.suffix + ".tmp")
     try:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_STORED) as archive:
-            archive.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))
+            manifest_payload = json.dumps(
+                manifest, sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+            if len(manifest_payload) > MAX_MANIFEST_BYTES:
+                raise PackError("runtime pack manifest exceeds the 8 MiB safety limit")
+            archive.writestr("manifest.json", manifest_payload)
             for item in flat_files:
                 name = _archive_name(item)
                 source = archive_sources[item["path"]]
