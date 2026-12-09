@@ -1,98 +1,67 @@
 # NEX Runtime Pack format
 
-Runtime packs are ZIP containers with the .nexpak extension. The format separates the native Android host runtime from the x86-64 Linux guest runtime used by Box64.
+Runtime packs are ZIP containers with the .nexpak extension. Format v1 models the Android host and the Linux userspace as separate execution environments.
 
-## Compatibility model
+## Required execution architecture
 
-- Pack target: Android arm64-v8a, Bionic, Android API 26 or newer.
-- box64: host-native 64-bit AArch64 ELF, built for the Android/Bionic environment.
-- wine: x86-64 Linux GNU ELF, executed as a guest program through Box64. The selected Wine build should be a WoW64 build when a 32-bit Windows prefix is expected to work without Box86.
-- dxvk and vkd3d-proton: optional data-only components. They do not become active until NEX adds matching graphics/runtime integration.
+The only supported design for the current Box64/Wine Linux runtime is:
 
-Do not substitute a desktop Linux AArch64 Box64 binary for the Android/Bionic host build. Do not mark ARM64 Wine as an x86-64 guest binary. The installer validates ELF class, endianness and machine type for the two entrypoints; it cannot prove that every dynamic dependency, syscall, Wine component or Android linker interaction is compatible.
+Android app process (ARM64, Bionic)
+  -> PRoot executable (ARM64, Bionic)
+  -> AArch64 Linux rootfs (glibc)
+  -> Box64 (AArch64 Linux/glibc host)
+  -> Wine (x86_64 Linux guest)
+  -> Windows executable
 
-## Archive layout
+Do not build Box64 with the native Termux option and treat it as a general Wine host. The official Box64 compilation guide explicitly says its native Termux build is experimental and will not run Linux binaries. It documents the ARM64 build mode separately for use inside CHRoot/PRoot. See:
+- https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md#for-termux
+- https://github.com/ptitSeb/box64/discussions/752
 
-The archive contains one root manifest.json and only the files declared by that manifest. The manifest paths are relative POSIX paths. Absolute paths, drive letters, backslashes, dot and dot-dot segments, duplicate files, symbolic links, undeclared files and duplicate ZIP entries are rejected.
+A Bionic Android executable and an AArch64 glibc Linux executable are not interchangeable even though both use the AArch64 ELF machine type. The ELF machine check is only a first-level validation; the runtime linker, dynamic dependencies, Android syscalls and device behavior still need testing.
 
-Every declared file records its exact expanded size, SHA-256 and executable flag. The installer verifies the archive digest before reading it, then verifies every member while extracting it into a staging directory inside the app's private files area. The completed directory is published only after all file and ELF checks pass.
+## Component contract
 
-## Manifest shape
+A pack must include all four required components:
 
-The following is a structural example. Replace the version labels and file list with real, immutable upstream builds before packaging.
+- proot: the Android-native AArch64/Bionic PRoot executable. It is launched by the Android app process.
+- rootfs: the complete Linux/glibc filesystem tree. It owns the files under rootfs/, including the Box64 executable, Wine distribution, dynamic linker, shared libraries, configuration and supporting data.
+- box64: metadata-only entrypoint record. Its ELF must be AArch64 Linux/glibc and its entrypoint must refer to an executable file declared by the rootfs component.
+- wine: metadata-only entrypoint record. Its ELF must be x86_64 Linux GNU and its entrypoint must refer to an executable file declared by the rootfs component.
 
-~~~json
-{
-  "format": "nex-runtime-pack",
-  "format_version": 1,
-  "pack_id": "nex-android-arm64",
-  "version": "0.1.0",
-  "target": {
-    "os": "android",
-    "abi": "arm64-v8a",
-    "libc": "bionic",
-    "min_api": 26
-  },
-  "components": [
-    {
-      "id": "box64",
-      "kind": "box64",
-      "version": "upstream-pinned-build",
-      "required": true,
-      "execution": "host-native",
-      "host_abi": "arm64-v8a",
-      "libc": "bionic",
-      "entrypoint": "components/box64/bin/box64",
-      "files": [
-        {
-          "path": "components/box64/bin/box64",
-          "executable": true
-        },
-        {
-          "path": "components/box64/share/box64.box64rc",
-          "executable": false
-        }
-      ]
-    },
-    {
-      "id": "wine",
-      "kind": "wine-wow64",
-      "version": "upstream-pinned-build",
-      "required": true,
-      "execution": "box64-guest",
-      "guest_abi": "x86_64-linux-gnu",
-      "entrypoint": "components/wine/bin/wine64",
-      "files": [
-        {
-          "path": "components/wine/bin/wine64",
-          "executable": true
-        },
-        {
-          "path": "components/wine/lib/wine/x86_64-unix/ntdll.so",
-          "executable": false
-        }
-      ]
-    }
-  ]
-}
-~~~
+The rootfs component must own the Box64 and Wine files. They must not be listed a second time in the metadata-only components.
 
-This is a pack-builder descriptor. tools/runtime_pack.py build reads the source paths beneath a staging root and generates size_bytes and sha256 for every file. Those generated fields are required in the final archive manifest. For large runtime trees, a component may use a root directory instead of a files array; the builder recursively includes regular files under that directory, preserves executable-bit metadata, and marks the declared entrypoint executable. See tools/runtime-pack-descriptor.example.json.
+The NEX app currently verifies and installs packages; the Android PRoot process bridge is not yet implemented. The app therefore keeps game launching disabled. A successful import is not evidence that the rootfs can already run a game.
 
-Format version 1 accepts only the required Box64 and Wine components. DXVK and VKD3D-Proton are intentionally not accepted yet: the graphics integration and device validation must exist before those payloads can be activated.
+## Archive layout and safety
+
+The archive contains one root manifest.json and only the files declared by that manifest. Manifest file paths are canonical relative POSIX paths. Absolute paths, drive letters, backslashes, dot/dot-dot segments, duplicate files, symbolic-link ZIP entries, undeclared files and duplicate ZIP entries are rejected.
+
+Every declared regular file records its exact expanded size, SHA-256 and executable flag. The Android installer verifies an independently supplied archive SHA-256 before opening the ZIP, validates the manifest and target, verifies every file hash during extraction, and checks the PRoot, Box64 and Wine ELF entrypoints. It extracts into app-private staging storage and publishes the version directory only after validation succeeds.
+
+Important limitation: the current pack builder and installer accept regular files only. They do not yet preserve Linux rootfs symbolic links, ownership, device nodes or special files. A normal distribution rootfs commonly uses symbolic links, so a complete production rootfs pack cannot be claimed until a safe, tested rootfs archive/restore format is implemented. No distributable .nexpak is published by this milestone.
+
+## Descriptor example
+
+The builder descriptor template is tools/runtime-pack-descriptor.example.json. The rootfs component recursively owns the entire rootfs directory. Box64 and Wine metadata records contain empty files arrays and point at their entrypoints inside that tree. The PRoot component owns its Android-native files separately.
+
+When the descriptor is built, tools/runtime_pack.py generates the file sizes and SHA-256 values in the final manifest. Replace all placeholder version strings with immutable upstream revisions before producing a release.
 
 ## Build and verify
 
-Prepare a staging directory that already contains the Android/Bionic Box64 build and the x86-64 Wine guest runtime, including every required runtime library and data file. Create a descriptor JSON using the manifest shape above; file records in the descriptor need only path and executable.
+Prepare a staging directory containing:
+- a PRoot ARM64 Android/Bionic build in components/proot;
+- a complete AArch64 Linux/glibc rootfs in rootfs, with Box64 at the descriptor's declared path and the Wine x86_64 distribution at its declared path.
+
+The example descriptor uses recursive directory roots for PRoot and rootfs.
 
 ~~~sh
 python tools/runtime_pack.py build \
-  --descriptor runtime-pack-descriptor.json \
+  --descriptor tools/runtime-pack-descriptor.example.json \
   --root ./runtime-staging \
   --output ./nex-runtime-arm64.nexpak
 ~~~
 
-The command builds the ZIP, reopens it, validates component metadata and file checksums, checks both ELF machine types, and prints the resulting archive SHA-256. Publish that archive digest separately with the release (for example, in signed release metadata or a trusted catalog).
+The builder validates the descriptor, hashes every regular file, creates the archive, reopens it, validates all file hashes and checks that PRoot and Box64 are AArch64 ELF while Wine is x86_64 ELF.
 
 To verify an existing release package:
 
@@ -102,7 +71,7 @@ python tools/runtime_pack.py verify \
   --expected-sha256 <trusted-release-sha256>
 ~~~
 
-The Android app requires the same independently obtained 64-character digest. A checksum stored only inside the archive is not publisher authentication: an attacker able to replace the archive could replace its manifest too. NEX currently has no signed runtime catalog, so importing a package requires the user to supply the release digest from a trusted channel.
+The archive digest must be published separately from the archive (for example in signed release metadata or a trusted catalog). A manifest checksum alone does not authenticate a publisher because an attacker could replace both the archive and its manifest. NEX does not yet have a signed runtime catalog, so the app asks the user to enter the independently obtained digest.
 
 ## Installer limits
 
@@ -110,7 +79,7 @@ The Android app requires the same independently obtained 64-character digest. A 
 - Maximum expanded package size: 3 GiB.
 - Maximum individual file size: 1 GiB.
 - Maximum manifest size: 256 KiB.
-- Required components: Box64 and Wine.
-- Installation is into app-private storage; it does not write to shared storage.
-- The current manager does not download packages, create or repair Wine prefixes, configure DXVK/VKD3D, or set up Steam/Proton launch environments.
-- The presence of a valid ELF header and matching checksum is necessary but not sufficient for execution. Dynamic libraries, Bionic compatibility, Android execution policy and device-specific Vulkan capabilities still need runtime testing.
+- Required components: PRoot, rootfs, Box64 and Wine.
+- Installation is into app-private storage.
+- No runtime download, signed catalog, Wine prefix creation/repair, PRoot launch bridge, DXVK/VKD3D activation or Steam/Proton bootstrap is implemented.
+- A matching checksum and ELF machine value are necessary but not sufficient for runtime compatibility.
