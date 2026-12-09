@@ -186,9 +186,7 @@ public final class RuntimePackManager {
             throw new IOException("SHA-256 is unavailable on this Android device.", error);
         } finally {
             if (staging != null) deleteRecursively(staging);
-            if (cachedArchive.exists() && !cachedArchive.delete()) {
-                cachedArchive.deleteOnExit();
-            }
+            if (cachedArchive.exists()) cachedArchive.delete();
         }
     }
 
@@ -263,8 +261,6 @@ public final class RuntimePackManager {
         Set<String> allowedIds = new HashSet<>();
         allowedIds.add("box64");
         allowedIds.add("wine");
-        allowedIds.add("dxvk");
-        allowedIds.add("vkd3d-proton");
         Set<String> paths = new HashSet<>();
         long totalBytes = 0L;
 
@@ -292,14 +288,8 @@ public final class RuntimePackManager {
                         throw new IOException("Wine must declare the x86_64 Linux guest ABI.");
                     }
                     break;
-                case "dxvk":
-                    expectedKind = "dxvk";
-                    expectedExecution = "data-only";
-                    break;
                 default:
-                    expectedKind = "vkd3d-proton";
-                    expectedExecution = "data-only";
-                    break;
+                    throw new IOException("Unsupported runtime component: " + id);
             }
             if (!expectedKind.equals(componentJson.getString("kind")) ||
                     !expectedExecution.equals(componentJson.getString("execution"))) {
