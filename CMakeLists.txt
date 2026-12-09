@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(NEX VERSION 0.4.0 LANGUAGES C CXX)
+project(NEX VERSION 0.5.0 LANGUAGES C CXX)
 
 option(NEX_BUILD_TESTS "Build NEX native unit tests" ON)
 
@@ -30,6 +30,17 @@ if(ANDROID)
   target_compile_definitions(nex_core PUBLIC NEX_PLATFORM_ANDROID=1)
   find_library(NEX_VULKAN_LIBRARY vulkan REQUIRED)
   target_link_libraries(nex_core PUBLIC ${NEX_VULKAN_LIBRARY})
+
+  add_library(nex_android SHARED android/jni/nex_jni.cpp)
+  target_include_directories(nex_android PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+  )
+  target_compile_features(nex_android PRIVATE cxx_std_20)
+  target_link_libraries(nex_android PRIVATE NEX::Core)
+  set_target_properties(nex_android PROPERTIES
+    CXX_EXTENSIONS OFF
+    OUTPUT_NAME "nex_android"
+  )
 else()
   target_compile_definitions(nex_core PUBLIC NEX_PLATFORM_HOST=1)
 endif()
