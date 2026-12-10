@@ -131,12 +131,12 @@ def main() -> None:
     keyboard = dst / "xserver/Keyboard.java"
     text = keyboard.read_text(encoding="utf-8")
     text = text.replace("import androidx.collection.ArraySet;", "import android.util.ArraySet;")
-    text = re.sub(r"^import com\\.winlator\\.core\\.AppUtils;\\s*$", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^import com\\.winlator\\.inputcontrols\\.ExternalController;\\s*$", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^\\s*if \\(ExternalController\\.isGameController\\(event\\.getDevice\\(\\)\\)\\) return false;\\s*$",
+    text = re.sub(r"^import com\.winlator\.core\.AppUtils;\s*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^import com\.winlator\.inputcontrols\.ExternalController;\s*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*if \(ExternalController\.isGameController\(event\.getDevice\(\)\)\) return false;\s*$",
                   "", text, flags=re.MULTILINE)
     text = re.sub(
-        r"AppUtils\\.runDelayed\\(\\(\\) -> xServer\\.injectKeyRelease\\(xKeycode\\), 30\\);",
+        r"AppUtils\.runDelayed\(\(\) -> xServer\.injectKeyRelease\(xKeycode\), 30\);",
         "xServer.injectKeyRelease(xKeycode);", text)
     if "AppUtils" in text or "ExternalController" in text:
         fail("Keyboard still requires Winlator app-level input classes.")
