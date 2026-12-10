@@ -63,6 +63,14 @@ public final class NexDesktopActivity extends Activity {
     private int lastReportedWindowCount = -1;
 
     private final Runnable pollProcess = this::pollProcess;
+    private final Runnable memoryDiagnostics = new Runnable() {
+        @Override
+        public void run() {
+            if (prefixInitHandle == 0L || isFinishing() || isDestroyed()) return;
+            appendMemorySnapshot("wineboot-running");
+            handler.postDelayed(this, 5000L);
+        }
+    };
 
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -228,6 +236,14 @@ public final class NexDesktopActivity extends Activity {
             sessionEnvironmentNames = safeNames;
             sessionEnvironmentValues = safeValues;
 
+            // Prefix creation is a burst of Wine child processes. Use a conservative
+            // CPU-count hint only for bootstrap; the selected game keeps the user's
+            // normal BOX64_MAXCPU setting after wineboot completes.
+            String[][] bootEnvironment = withEnvironmentOverride(
+                    safeNames, safeValues, "BOX64_MAXCPU", "4");
+            appendSessionLog("[NEX] Wine prefix bootstrap profile: BOX64_MAXCPU=4; game profile is unchanged.");
+            appendMemorySnapshot("before-wineboot");
+
             // A newly created prefix is only an empty directory. Initialize it to
             // completion before Explorer and the selected game share WINEPREFIX.
             statusView.setText("X Server aktif · menginisialisasi Wine prefix...");
@@ -236,7 +252,7 @@ public final class NexDesktopActivity extends Activity {
                     required(EXTRA_WINE), required(EXTRA_PREFIX),
                     "wine:wineboot.exe", sessionWorkdir, sessionSocketPath,
                     sessionLogFile.getAbsolutePath(),
-                    new String[] {"-u"}, safeNames, safeValues, sessionArchitecture);
+                    new String[] {"-u"}, bootEnvironment[0], bootEnvironment[1], sessionArchitecture);
             if (!boot.success()) {
                 appendSessionLog("[NEX] wineboot launch rejected: code=" +
                         boot.launchError + " errno=" + boot.systemError);
@@ -246,6 +262,8 @@ public final class NexDesktopActivity extends Activity {
                 return;
             }
             prefixInitHandle = boot.handle;
+            handler.removeCallbacks(memoryDiagnostics);
+            handler.postDelayed(memoryDiagnostics, 5000L);
             scheduleProcessPoll();
         } catch (Throwable error) {
             reportStartupFailure(error);
@@ -395,6 +413,53 @@ public final class NexDesktopActivity extends Activity {
         }
     }
 
+    private void appendMemorySnapshot(String stage) {
+        try {
+            android.app.ActivityManager manager =
+                    (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo memory =
+                    new android.app.ActivityManager.MemoryInfo();
+            if (manager != null) manager.getMemoryInfo(memory);
+            long appPssMb = android.os.Debug.getPss() / 1024L;
+            long nativeHeapMb = android.os.Debug.getNativeHeapAllocatedSize() /
+                    (1024L * 1024L);
+            long javaHeapMb = (Runtime.getRuntime().totalMemory() -
+                    Runtime.getRuntime().freeMemory()) / (1024L * 1024L);
+            appendSessionLog(String.format(java.util.Locale.US,
+                    "[NEX][MEM] stage=%s avail=%dMB total=%dMB threshold=%dMB lowMemory=%s appPss=%dMB nativeHeap=%dMB javaHeap=%dMB",
+                    stage, memory.availMem / (1024L * 1024L),
+                    memory.totalMem / (1024L * 1024L),
+                    memory.threshold / (1024L * 1024L), memory.lowMemory,
+                    appPssMb, nativeHeapMb, javaHeapMb));
+        } catch (Throwable error) {
+            appendSessionLog("[NEX][MEM] snapshot failed at " + stage + ": " +
+                    error.getClass().getSimpleName() + ": " + error.getMessage());
+        }
+    }
+
+    private String[][] withEnvironmentOverride(
+            String[] names, String[] values, String overrideName, String overrideValue) {
+        java.util.LinkedHashMap<String, String> merged = new java.util.LinkedHashMap<>();
+        if (names != null && values != null) {
+            int count = Math.min(names.length, values.length);
+            for (int index = 0; index < count; index++) {
+                if (names[index] != null && !names[index].isEmpty()) {
+                    merged.put(names[index], values[index] == null ? "" : values[index]);
+                }
+            }
+        }
+        merged.put(overrideName, overrideValue);
+        String[] resultNames = new String[merged.size()];
+        String[] resultValues = new String[merged.size()];
+        int index = 0;
+        for (java.util.Map.Entry<String, String> entry : merged.entrySet()) {
+            resultNames[index] = entry.getKey();
+            resultValues[index] = entry.getValue();
+            index++;
+        }
+        return new String[][] {resultNames, resultValues};
+    }
+
     private void copySessionLog() {
         if (sessionLogFile == null || !sessionLogFile.isFile()) {
             android.widget.Toast.makeText(this, "Log belum tersedia",
@@ -449,6 +514,8 @@ public final class NexDesktopActivity extends Activity {
                 anyRunning = true;
                 statusView.setText("Wine prefix sedang disiapkan...");
             } else if (boot.completed()) {
+                handler.removeCallbacks(memoryDiagnostics);
+                appendMemorySnapshot("wineboot-complete");
                 NexBridge.destroyProcess(prefixInitHandle);
                 prefixInitHandle = 0L;
                 if (boot.exitCode == 0 && boot.terminationSignal == 0) {
@@ -456,9 +523,14 @@ public final class NexDesktopActivity extends Activity {
                 } else {
                     appendSessionLog("[NEX] wineboot exited: code=" + boot.exitCode +
                             " signal=" + boot.terminationSignal);
-                    statusView.setText("Wineboot gagal · exit " + boot.exitCode +
-                            " · signal " + boot.terminationSignal +
-                            ". Game dihentikan. Tekan LOG untuk menyalin diagnostik.");
+                    if (boot.exitCode == 137 || boot.terminationSignal == 9) {
+                        statusView.setText("Wineboot dihentikan paksa (SIGKILL/137). " +
+                                "Tekanan memori mungkin terjadi, tetapi belum terkonfirmasi. Tekan LOG.");
+                    } else {
+                        statusView.setText("Wineboot gagal · exit " + boot.exitCode +
+                                " · signal " + boot.terminationSignal +
+                                ". Game dihentikan. Tekan LOG untuk menyalin diagnostik.");
+                    }
                 }
             } else {
                 anyRunning = true;
@@ -566,6 +638,7 @@ public final class NexDesktopActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(pollProcess);
+        handler.removeCallbacks(memoryDiagnostics);
         terminateProcess(prefixInitHandle);
         terminateProcess(processHandle);
         terminateProcess(desktopShellHandle);
