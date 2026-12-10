@@ -79,6 +79,41 @@ prefix directory; Wine initializes that prefix on first launch. Removing a
 profile removes its metadata only and deliberately preserves prefix files to
 avoid accidental loss of registry state or installed components.
 
+
+## Container runtime settings and isolation
+
+Each Android container now persists an editable name, Box64 preset and display size.
+The Box64 presets are applied to the actual Wine/Explorer launch path using a
+NEX-managed file in the shared rootfs temporary directory:
+
+- Stability: `BOX64_MAXCPU=2`
+- Balanced: `BOX64_MAXCPU=4`
+- Performance: `BOX64_MAXCPU=6`
+
+NEX copies the system Box64 rcfile to
+`/tmp/nex-container.box64rc`, changing only the `BOX64_MAXCPU` values inside
+the single `[wine]` and `[wine64]` sections. It then supplies that fixed
+managed path through `BOX64_RCFILE` for the container's Explorer and game
+processes. First-run `wineboot --init` continues to use the separate
+`/tmp/nex-box64-bootstrap.box64rc` with a four-core cap. The source rcfile
+and other containers' launch settings are not modified.
+
+Only those two exact NEX-managed rcfile paths are accepted by the PRoot
+environment validator; arbitrary caller-supplied `BOX64_RCFILE` paths remain
+rejected. Native tests cover both accepted paths and the arbitrary-path
+rejection.
+
+The container display setting supports Auto, 1280x720, 1024x768 and 960x540.
+The selected profile dimensions are forwarded to the X Server display size.
+Box64 presets and display dimensions take effect on the next launched session.
+
+Graphics driver, DirectX wrapper and audio fields remain conservative defaults
+(`AUTO` / `PULSE`) and are not presented as selectable working controls yet.
+The Android Mali policy remains system-Vulkan-first; NEX must not force Turnip
+on Mali or silently select an unverified translation driver. Drive mappings,
+per-game overrides, profile import/export, and reliable concurrent sessions
+are not implemented in this slice.
+
 This is the first container-management slice, not full Winlator parity yet.
 The persisted Box64/graphics/DX/audio/resolution/environment fields are profile
 metadata and are not all wired into the execution environment in this commit.
