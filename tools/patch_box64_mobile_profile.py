@@ -52,7 +52,11 @@ def patch_text(source: str, max_cpu: int = 8) -> str:
         match = SECTION_RE.match(line)
         if match:
             if current in TARGET_SECTIONS and current not in inserted:
+                trailing_blanks: list[str] = []
+                while output and not output[-1].strip():
+                    trailing_blanks.insert(0, output.pop())
                 output.append(f"BOX64_MAXCPU={max_cpu} # NEX ARM64 mobile profile")
+                output.extend(trailing_blanks)
                 inserted.add(current)
             current = match.group(1).strip().lower()
             output.append(line)
