@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'tools/build_glibc_rootfs.sh'
+      - 'tools/patch_box64_mobile_profile.py'
+      - 'tools/tests/test_box64_mobile_profile.py'
       - 'tools/refresh_runtime_font_dependencies.sh'
       - '.github/workflows/refresh-runtime-font-dependencies.yml'
   workflow_dispatch:
@@ -24,6 +26,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validate NEX mobile Box64 CPU profile patch
+        run: python3 -m unittest discover -s tools/tests -p 'test_box64_mobile_profile.py' -v
 
       - name: Download already-built Box64, Wine and PRoot artifacts
         uses: actions/download-artifact@v4
@@ -54,14 +59,15 @@ jobs:
       - name: Upload refreshed NEX Runtime Pack
         uses: actions/upload-artifact@v4
         with:
-          name: nex-runtime-pack-0.13.3-fontstack
+          name: nex-runtime-pack-0.13.4-mobilecpu8
           path: |
-            build/nex-runtime-refresh-output/nex-android-arm64-wine11-wow64-fontstack.nexpak
-            build/nex-runtime-refresh-output/nex-android-arm64-wine11-wow64-fontstack.nexpak.sha256
+            build/nex-runtime-refresh-output/nex-android-arm64-wine11-wow64-mobilecpu8.nexpak
+            build/nex-runtime-refresh-output/nex-android-arm64-wine11-wow64-mobilecpu8.nexpak.sha256
             build/nex-runtime-refresh-output/runtime-pack-descriptor.json
             build/nex-runtime-refresh-output/runtime-pack-build-report.txt
             build/nex-runtime-refresh-output/runtime-pack-verify-report.txt
             build/nex-runtime-refresh-output/wine-box64-smoke.txt
             build/nex-runtime-refresh-output/native-library-checksums.txt
+            build/nex-runtime-refresh-output/mobile-box64-profile.txt
           if-no-files-found: error
           retention-days: 30
