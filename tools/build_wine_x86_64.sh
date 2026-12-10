@@ -56,6 +56,47 @@ I386_NTDLL="$(find "${INSTALL_ROOT}/opt/wine" -type f -path '*/i386-windows/ntdl
 X64_NTDLL="$(find "${INSTALL_ROOT}/opt/wine" -type f -path '*/x86_64-windows/ntdll.dll' -print -quit)"
 [[ -n "${I386_NTDLL}" && -n "${X64_NTDLL}" ]] || fail "Wine WoW64 lacks i386 or x86_64 PE ntdll.dll."
 
+# Wineboot's start.exe needs these built-in PE modules in the matching architecture
+# directory. Checking ntdll.dll alone is insufficient: a partial PE install can
+# produce runtime errors such as shell32.dll/ucrtbase.dll/user32.dll not found.
+for arch in i386 x86_64; do
+  arch_dir="${INSTALL_ROOT}/opt/wine/lib/wine/${arch}-windows"
+  [[ -d "${arch_dir}" ]] || fail "Wine ${arch} PE module directory is missing: ${arch_dir}"
+  for module in ntdll.dll kernel32.dll user32.dll shell32.dll ucrtbase.dll start.exe; do
+    [[ -s "${arch_dir}/${module}" ]] ||
+      fail "Wine ${arch} PE runtime is incomplete: missing ${arch_dir}/${module}"
+  done
+done
+
+python3 - "${INSTALL_ROOT}/opt/wine/lib/wine" <<'PY'
+import pathlib, struct, sys
+
+root = pathlib.Path(sys.argv[1])
+expected = {"i386": 0x014c, "x86_64": 0x8664}
+modules = ("ntdll.dll", "kernel32.dll", "user32.dll",
+           "shell32.dll", "ucrtbase.dll", "start.exe")
+
+for arch, machine in expected.items():
+    directory = root / f"{arch}-windows"
+    for name in modules:
+        path = directory / name
+        with path.open("rb") as stream:
+            header = stream.read(64)
+            if len(header) < 64 or header[:2] != b"MZ":
+                raise SystemExit(f"Invalid PE DOS header: {path}")
+            pe_offset = struct.unpack_from("<I", header, 0x3c)[0]
+            stream.seek(pe_offset)
+            signature = stream.read(6)
+        if len(signature) != 6 or signature[:4] != b"PE\\0\\0":
+            raise SystemExit(f"Invalid PE signature: {path}")
+        actual = struct.unpack_from("<H", signature, 4)[0]
+        if actual != machine:
+            raise SystemExit(
+                f"Wrong PE machine for {path}: 0x{actual:04x}, expected 0x{machine:04x}"
+            )
+        print(f"Verified {arch} PE: {name}")
+PY
+
 # The Wine prefix is fixed to /opt/wine; point it to the staged install for smoke tests.
 rm -rf /opt/wine
 ln -s "${INSTALL_ROOT}/opt/wine" /opt/wine
@@ -135,8 +176,12 @@ data={
  "entrypoint":"rootfs/opt/wine/bin/wine","sha256":{"wine_loader":binary_sha},
  "patches":["win32u: guard a null virtual-desktop parent before setting SWP_NOREDRAW"],
  "validation":["Wine --version succeeds","ELF64/x86_64","Bookworm x86_64 glibc interpreter",
-               "i386 and x86_64 PE ntdll modules exist","recursive ELF dependencies staged",
+               "i386 and x86_64 PE ntdll modules exist",
+               "i386 and x86_64 start.exe plus shell32/user32/ucrtbase/kernel32 core PE modules exist and match architecture",
+               "recursive ELF dependencies staged",
                "glibc symbol requirements fit Bookworm 2.36"],
+ "core_builtin_pe_modules":["ntdll.dll","kernel32.dll","user32.dll","shell32.dll","ucrtbase.dll","start.exe"],
+ "validated_pe_architectures":["i386","x86_64"],
  "scope":"Wine guest overlay; graphics bridge and Android game execution remain unvalidated"
 }
 with open(out,"w",encoding="utf-8",newline="\n") as f:
