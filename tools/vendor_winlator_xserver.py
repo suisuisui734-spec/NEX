@@ -67,11 +67,11 @@ def main() -> None:
         "    public interface WindowFocusController { void bringToFront(String className, long handle); }\n"
     )
     text = text.replace(
-        "    public void setWinHandler(WinHandler winHandler) {\n"
-        "        this.winHandler = winHandler;\n"
-        "    }\n\n"
         "    public WinHandler getWinHandler() {\n"
         "        return winHandler;\n"
+        "    }\n\n"
+        "    public void setWinHandler(WinHandler winHandler) {\n"
+        "        this.winHandler = winHandler;\n"
         "    }\n",
         "    public void setWindowFocusController(WindowFocusController controller) {\n"
         "        this.windowFocusController = controller;\n"
