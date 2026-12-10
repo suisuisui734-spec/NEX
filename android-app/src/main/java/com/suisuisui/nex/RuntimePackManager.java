@@ -749,13 +749,20 @@ public final class RuntimePackManager {
 
     private static String validateRelativePath(String path) throws IOException {
         if (path == null || path.isEmpty() || path.startsWith("/") ||
-                path.indexOf('\\') >= 0 || path.indexOf(':') >= 0 ||
+                path.indexOf('\\') >= 0 ||
                 path.indexOf('\0') >= 0 || !path.equals(path.trim())) {
             throw new IOException("Unsafe runtime pack path.");
         }
+        boolean guestRootfsPath = path.startsWith("rootfs/");
         String[] segments = path.split("/", -1);
         for (String segment : segments) {
             if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                throw new IOException("Unsafe runtime pack path.");
+            }
+            // Linux guest package names may contain ':' (for example :arm64),
+            // but host paths and Windows drive-qualified segments are never valid.
+            if (segment.matches("^[A-Za-z]:.*$") ||
+                    (!guestRootfsPath && segment.indexOf(':') >= 0)) {
                 throw new IOException("Unsafe runtime pack path.");
             }
         }
