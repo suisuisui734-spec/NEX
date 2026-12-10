@@ -41,8 +41,15 @@ public final class NexDesktopActivity extends Activity {
     public static final String EXTRA_PREFIX_ARCH = "nex.prefix.arch";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private long prefixInitHandle;
     private long desktopShellHandle;
     private long processHandle;
+    private String sessionRootfsPath;
+    private String sessionWorkdir;
+    private String sessionSocketPath;
+    private String[] sessionEnvironmentNames;
+    private String[] sessionEnvironmentValues;
+    private int sessionArchitecture;
     private XServer xServer;
     private XServerView xServerView;
     private XConnectorEpoll connector;
@@ -178,46 +185,64 @@ public final class NexDesktopActivity extends Activity {
             String[] values = getIntent().getStringArrayExtra(EXTRA_ENV_VALUES);
             String[] safeNames = names == null ? new String[0] : names;
             String[] safeValues = values == null ? new String[0] : values;
-            String workdir = required(EXTRA_WORKDIR);
-            int architecture = getIntent().getIntExtra(EXTRA_PREFIX_ARCH, 1);
-            String socketPath = socketDirectory.getAbsolutePath();
+            sessionRootfsPath = rootfsPath;
+            sessionWorkdir = required(EXTRA_WORKDIR);
+            sessionArchitecture = getIntent().getIntExtra(EXTRA_PREFIX_ARCH, 1);
+            sessionSocketPath = socketDirectory.getAbsolutePath();
+            sessionEnvironmentNames = safeNames;
+            sessionEnvironmentValues = safeValues;
 
-            statusView.setText("X Server aktif · menyiapkan desktop Wine...");
-            NexBridge.ProotLaunchResult shell = NexBridge.launchProot(
-                    required(EXTRA_PROOT), rootfsPath, required(EXTRA_BOX64),
+            // A newly created prefix is only an empty directory. Initialize it to
+            // completion before Explorer and the selected game share WINEPREFIX.
+            statusView.setText("X Server aktif · menginisialisasi Wine prefix...");
+            NexBridge.ProotLaunchResult boot = NexBridge.launchProot(
+                    required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
                     required(EXTRA_WINE), required(EXTRA_PREFIX),
-                    "wine:explorer.exe", workdir, socketPath,
-                    new String[] {"/desktop=NEX," + xServer.screenInfo.width +
-                            "x" + xServer.screenInfo.height},
-                    safeNames, safeValues, architecture);
-            if (shell.success()) {
-                desktopShellHandle = shell.handle;
-                statusView.setText("Wine Explorer aktif · memulai game...");
-            } else {
-                statusView.setText("Shell Explorer gagal dimulai (kode " +
-                        shell.launchError + ", errno " + shell.systemError +
-                        "). Tetap mencoba menjalankan game...");
+                    "wine:wineboot.exe", sessionWorkdir, sessionSocketPath,
+                    new String[] {"-u"}, safeNames, safeValues, sessionArchitecture);
+            if (!boot.success()) {
+                statusView.setText("Wine prefix gagal diinisialisasi · kode " +
+                        boot.launchError + " · errno " + boot.systemError);
+                return;
             }
-
-            handler.postDelayed(() -> launchGameProcess(
-                    rootfsPath, workdir, socketPath, safeNames, safeValues, architecture),
-                    shell.success() ? 900L : 100L);
+            prefixInitHandle = boot.handle;
+            scheduleProcessPoll();
         } catch (Exception error) {
             statusView.setText("Desktop gagal dimulai: " +
                     (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
         }
     }
 
-    private void launchGameProcess(String rootfsPath, String workdir, String socketPath,
-                                   String[] names, String[] values, int architecture) {
+    private void startExplorerAndGame() {
+        if (isFinishing() || isDestroyed()) return;
+        statusView.setText("Wine prefix siap · membuka desktop...");
+        NexBridge.ProotLaunchResult shell = NexBridge.launchProot(
+                required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
+                required(EXTRA_WINE), required(EXTRA_PREFIX),
+                "wine:explorer.exe", sessionWorkdir, sessionSocketPath,
+                new String[] {"/desktop=NEX," + xServer.screenInfo.width +
+                        "x" + xServer.screenInfo.height},
+                sessionEnvironmentNames, sessionEnvironmentValues, sessionArchitecture);
+        if (shell.success()) {
+            desktopShellHandle = shell.handle;
+            statusView.setText("Desktop Wine aktif · membuka game...");
+        } else {
+            statusView.setText("Explorer gagal · kode " + shell.launchError +
+                    " · errno " + shell.systemError + ". Mencoba game di X Server.");
+        }
+        handler.postDelayed(this::launchGameProcess, shell.success() ? 700L : 100L);
+        scheduleProcessPoll();
+    }
+
+    private void launchGameProcess() {
         if (isFinishing() || isDestroyed()) return;
         NexBridge.ProotLaunchResult launch = NexBridge.launchProot(
-                required(EXTRA_PROOT), rootfsPath, required(EXTRA_BOX64),
+                required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
                 required(EXTRA_WINE), required(EXTRA_PREFIX),
-                required(EXTRA_EXECUTABLE), workdir, socketPath,
+                required(EXTRA_EXECUTABLE), sessionWorkdir, sessionSocketPath,
                 getIntent().getStringArrayExtra(EXTRA_ARGUMENTS) == null
                         ? new String[0] : getIntent().getStringArrayExtra(EXTRA_ARGUMENTS),
-                names, values, architecture);
+                sessionEnvironmentNames, sessionEnvironmentValues, sessionArchitecture);
         if (!launch.success()) {
             statusView.setText("Game gagal diluncurkan · kode " + launch.launchError +
                     " · errno " + launch.systemError);
@@ -241,13 +266,34 @@ public final class NexDesktopActivity extends Activity {
 
     private void scheduleProcessPoll() {
         handler.removeCallbacks(pollProcess);
-        if (desktopShellHandle != 0L || processHandle != 0L) {
+        if (prefixInitHandle != 0L || desktopShellHandle != 0L || processHandle != 0L) {
             handler.postDelayed(pollProcess, 1200L);
         }
     }
 
     private void pollProcess() {
         boolean anyRunning = false;
+        if (prefixInitHandle != 0L) {
+            NexBridge.ProcessStatus boot = NexBridge.pollProcess(prefixInitHandle);
+            if (boot.running()) {
+                anyRunning = true;
+                statusView.setText("Wine prefix sedang disiapkan...");
+            } else if (boot.completed()) {
+                NexBridge.destroyProcess(prefixInitHandle);
+                prefixInitHandle = 0L;
+                if (boot.exitCode == 0 && boot.terminationSignal == 0) {
+                    startExplorerAndGame();
+                } else {
+                    statusView.setText("Inisialisasi Wine gagal · exit " + boot.exitCode +
+                            " · signal " + boot.terminationSignal +
+                            ". Game tidak dijalankan agar prefix tidak rusak.");
+                }
+            } else {
+                anyRunning = true;
+                statusView.setText("Status inisialisasi Wine gagal diperiksa · errno " +
+                        boot.systemError);
+            }
+        }
         if (desktopShellHandle != 0L) {
             NexBridge.ProcessStatus shell = NexBridge.pollProcess(desktopShellHandle);
             if (shell.running()) {
@@ -339,8 +385,10 @@ public final class NexDesktopActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(pollProcess);
+        terminateProcess(prefixInitHandle);
         terminateProcess(processHandle);
         terminateProcess(desktopShellHandle);
+        prefixInitHandle = 0L;
         processHandle = 0L;
         desktopShellHandle = 0L;
         if (connector != null) {

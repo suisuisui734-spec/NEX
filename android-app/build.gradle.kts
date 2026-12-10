@@ -11,8 +11,8 @@ android {
         applicationId = "com.suisuisui.nex"
         minSdk = 26
         targetSdk = 28
-        versionCode = 13
-        versionName = "0.16.1"
+        versionCode = 14
+        versionName = "0.16.2"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
