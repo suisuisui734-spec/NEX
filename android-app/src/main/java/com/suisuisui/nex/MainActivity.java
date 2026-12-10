@@ -397,7 +397,7 @@ public final class MainActivity extends Activity {
         if (runtimePackInProgress) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("text/plain");
+        intent.setType("*/*");
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             startActivityForResult(intent, REQUEST_RUNTIME_CHECKSUM);
@@ -557,7 +557,6 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     setPackInstalling(false);
-                    updatePackSelectionState();
                     updateLaunchControls();
                 });
             }
