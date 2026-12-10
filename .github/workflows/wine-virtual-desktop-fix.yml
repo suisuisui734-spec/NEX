@@ -1,0 +1,131 @@
+name: NEX Wine 11 Virtual Desktop Redraw Fix
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/patch_wine_virtual_desktop.py'
+      - 'tools/tests/test_wine_virtual_desktop_patch.py'
+      - 'tools/build_wine_x86_64.sh'
+      - 'tools/refresh_runtime_desktop_fix.sh'
+      - '.github/workflows/wine-virtual-desktop-fix.yml'
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Existing successful component run containing the base rootfs and PRoot artifacts
+        required: true
+        type: string
+        default: '48423117847'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-patched-wine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate Wine source patch and build scripts
+        run: |
+          set -euo pipefail
+          bash -n tools/build_wine_x86_64.sh
+          bash -n tools/refresh_runtime_desktop_fix.sh
+          python3 -m compileall -q tools
+          PYTHONPATH=tools python3 -m unittest discover -s tools/tests -p 'test_wine_virtual_desktop_patch.py' -v
+
+      - name: Build patched Wine 11 WoW64 in Debian Bookworm amd64
+        env:
+          GITHUB_WORKSPACE: ${{ github.workspace }}
+        run: |
+          docker run --rm --platform linux/amd64 \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env NEX_WINE_BUILD_DIR=/workspace/build/nex-wine-11-wow64-x86_64 \
+            --env NEX_BUILD_JOBS=2 \
+            debian:bookworm-slim \
+            sh -lc 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash build-essential gcc-mingw-w64-i686 gcc-mingw-w64-x86-64 flex bison pkg-config python3 gettext gperf curl ca-certificates xz-utils zstd file binutils pax-utils libasound2-dev libdbus-1-dev libfontconfig1-dev libfreetype-dev libgl-dev libglu1-mesa-dev libgnutls28-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev liblcms2-dev libldap2-dev libmpg123-dev libopenal-dev libpcap0.8-dev libpulse-dev libudev-dev libunwind-dev libvulkan-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev libxinerama-dev libxrandr-dev libxrender-dev libxshmfence-dev libxxf86vm-dev libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-shm0-dev libxml2-dev libxslt1-dev libjpeg-dev libpng-dev libtiff-dev && bash tools/build_wine_x86_64.sh'
+
+      - name: Upload patched Wine 11 WoW64 overlay
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-wine-11-wow64-x86_64-desktopfix
+          path: |
+            build/nex-wine-11-wow64-x86_64/nex-wine-11-wow64-x86_64.tar.zst
+            build/nex-wine-11-wow64-x86_64/nex-wine-11-wow64-x86_64.tar.zst.sha256
+            build/nex-wine-11-wow64-x86_64/wine-component.json
+            build/nex-wine-11-wow64-x86_64/wine-version.txt
+            build/nex-wine-11-wow64-x86_64/wine-elf-header.txt
+            build/nex-wine-11-wow64-x86_64/wine-elf-program-headers.txt
+            build/nex-wine-11-wow64-x86_64/wine-elf-version-info.txt
+            build/nex-wine-11-wow64-x86_64/elf-dependencies.txt
+            build/nex-wine-11-wow64-x86_64/WINE-LICENSE.txt
+            build/nex-wine-11-wow64-x86_64/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  assemble-runtime-pack:
+    runs-on: ubuntu-24.04-arm
+    needs: build-patched-wine
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download existing Box64 rootfs component (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: nex-rootfs-bookworm-box64-arm64
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id || '48423117847' }}
+          github-token: ${{ github.token }}
+          path: build/runtime-artifacts/nex-rootfs-bookworm-box64-arm64
+
+      - name: Download existing Android PRoot component (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: nex-proot-android-arm64
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id || '48423117847' }}
+          github-token: ${{ github.token }}
+          path: build/runtime-artifacts/nex-proot-android-arm64
+
+      - name: Download newly patched Wine overlay
+        uses: actions/download-artifact@v4
+        with:
+          name: nex-wine-11-wow64-x86_64-desktopfix
+          path: build/runtime-artifacts/nex-wine-11-wow64-x86_64
+
+      - name: Install ARM64 rootfs assembly tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y debootstrap debian-archive-keyring zstd binutils python3
+
+      - name: Build fresh Bookworm ARM64 rootfs with existing NEX dependency set
+        env:
+          NEX_ROOTFS_BUILD_DIR: ${{ github.workspace }}/build/nex-debian-bookworm-glibc-arm64
+        run: bash tools/build_glibc_rootfs.sh
+
+      - name: Reuse Box64 and PRoot; assemble patched Wine Runtime Pack 0.13.5
+        env:
+          NEX_RUNTIME_ARTIFACTS: ${{ github.workspace }}/build/runtime-artifacts
+          NEX_ROOTFS_BUILD_DIR: ${{ github.workspace }}/build/nex-debian-bookworm-glibc-arm64
+        run: |
+          sudo --preserve-env=NEX_RUNTIME_ARTIFACTS,NEX_ROOTFS_BUILD_DIR,GITHUB_WORKSPACE \
+            bash tools/refresh_runtime_desktop_fix.sh
+
+      - name: Upload NEX Runtime Pack 0.13.5
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-runtime-pack-0.13.5-desktopfix
+          path: |
+            build/nex-runtime-refresh-output/nex-android-arm64-wine11-wow64-mobilecpu8-desktopfix.nexpak
+            build/nex-runtime-refresh-output/nex-android-arm64-wine11-wow64-mobilecpu8-desktopfix.nexpak.sha256
+            build/nex-runtime-refresh-output/runtime-pack-descriptor.json
+            build/nex-runtime-refresh-output/runtime-pack-build-report.txt
+            build/nex-runtime-refresh-output/runtime-pack-verify-report.txt
+            build/nex-runtime-refresh-output/wine-box64-smoke.txt
+            build/nex-runtime-refresh-output/native-library-checksums.txt
+            build/nex-runtime-refresh-output/mobile-box64-profile.txt
+          if-no-files-found: error
+          retention-days: 30
