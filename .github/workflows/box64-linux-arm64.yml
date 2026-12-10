@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'tools/build_box64_linux.sh'
+      - 'tools/patch_box64_mobile_profile.py'
+      - 'tools/tests/test_box64_mobile_profile.py'
       - 'tools/box64-source.lock.json'
   pull_request:
     branches: [main]
@@ -20,6 +22,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Validate NEX mobile Box64 CPU profile patch
+        run: python3 -m unittest discover -s tools/tests -p 'test_box64_mobile_profile.py' -v
       - name: Build Box64 inside Debian Bookworm ARM64
         env:
           GITHUB_WORKSPACE: ${{ github.workspace }}
