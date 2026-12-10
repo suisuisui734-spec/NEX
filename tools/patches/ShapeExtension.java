@@ -107,15 +107,15 @@ public final class ShapeExtension extends Extension
         public void send(short sequenceNumber, XOutputStream outputStream) throws IOException {
             try (XStreamLock lock = outputStream.lock()) {
                 outputStream.writeByte(getFirstEventId());
-                outputStream.writeByte(kind);
+                outputStream.writeByte((byte)kind);
                 outputStream.writeShort(sequenceNumber);
                 outputStream.writeInt(windowId);
-                outputStream.writeShort(extents[0]);
-                outputStream.writeShort(extents[1]);
-                outputStream.writeShort(extents[2]);
-                outputStream.writeShort(extents[3]);
+                outputStream.writeShort((short)extents[0]);
+                outputStream.writeShort((short)extents[1]);
+                outputStream.writeShort((short)extents[2]);
+                outputStream.writeShort((short)extents[3]);
                 outputStream.writeInt(0); // CurrentTime
-                outputStream.writeByte(shaped ? 1 : 0);
+                outputStream.writeByte((byte)(shaped ? 1 : 0));
                 outputStream.writePad(11);
             }
         }
@@ -294,15 +294,14 @@ public final class ShapeExtension extends Extension
 
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
-            outputStream.writeByte(0);
+            outputStream.writeByte((byte)(hasClientRegion(window, BOUNDING) ? 1 : 0));
             outputStream.writeShort(client.getSequenceNumber());
             outputStream.writeInt(0);
-            outputStream.writeByte(hasClientRegion(window, BOUNDING) ? 1 : 0);
-            outputStream.writeByte(hasClientRegion(window, CLIP) ? 1 : 0);
-            outputStream.writeShort(0);
+            outputStream.writeByte((byte)(hasClientRegion(window, CLIP) ? 1 : 0));
+            outputStream.writePad(3);
             writeExtents(outputStream, boundingExtents);
             writeExtents(outputStream, clipExtents);
-            outputStream.writeInt(0);
+            outputStream.writePad(4);
         }
     }
 
@@ -367,10 +366,10 @@ public final class ShapeExtension extends Extension
             outputStream.writeInt(rectangles.size());
             outputStream.writePad(20);
             for (Rect rectangle : rectangles) {
-                outputStream.writeShort(rectangle.x);
-                outputStream.writeShort(rectangle.y);
-                outputStream.writeShort(rectangle.width);
-                outputStream.writeShort(rectangle.height);
+                outputStream.writeShort((short)rectangle.x);
+                outputStream.writeShort((short)rectangle.y);
+                outputStream.writeShort((short)rectangle.width);
+                outputStream.writeShort((short)rectangle.height);
             }
         }
     }
