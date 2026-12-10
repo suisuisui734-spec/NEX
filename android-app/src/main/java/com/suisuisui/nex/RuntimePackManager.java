@@ -700,12 +700,29 @@ public final class RuntimePackManager {
                     Files.exists(destination.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 throw new IOException("Hardlink target is missing or unsafe: " + file.path);
             }
+
+            // A hardlink record's size/hash describe its ZIP payload (the target path),
+            // not the contents of the target file. The target regular-file record owns
+            // the real content size/hash used to verify a copy fallback.
+            PackFile targetMetadata = null;
+            for (PackFile candidate : pack.files) {
+                if (candidate.path.equals(file.linkTarget)) {
+                    targetMetadata = candidate;
+                    break;
+                }
+            }
+            if (targetMetadata == null || !"regular".equals(targetMetadata.type) ||
+                    !"rootfs".equals(targetMetadata.componentId) ||
+                    targetMetadata.mode != file.mode) {
+                throw new IOException("Hardlink target metadata is missing or invalid: " + file.path);
+            }
+
             try {
                 Os.link(source.getAbsolutePath(), destination.getAbsolutePath());
             } catch (ErrnoException linkError) {
-                // Some Android filesystems or storage configurations do not permit
-                // hardlinks. Preserve the guest file contents and mode with a verified
-                // independent copy instead of aborting the entire runtime installation.
+                // Hardlinks are an optimization only. If the Android filesystem rejects
+                // link(2), materialize an independent copy and verify it against the
+                // target regular file's metadata, not the short hardlink-path payload.
                 MessageDigest digest;
                 try {
                     digest = MessageDigest.getInstance("SHA-256");
@@ -721,22 +738,25 @@ public final class RuntimePackManager {
                     while ((count = input.read(buffer)) != -1) {
                         checkCancelled(progress);
                         copied += count;
-                        if (copied > file.size) {
-                            throw new IOException("Hardlink fallback copy exceeded its declared size: "
+                        if (copied > targetMetadata.size) {
+                            throw new IOException("Hardlink fallback copy exceeded target file size: "
                                     + file.path);
                         }
                         digest.update(buffer, 0, count);
                         output.write(buffer, 0, count);
                     }
                     output.getFD().sync();
-                }
-                if (copied != file.size ||
-                        !constantTimeEquals(toHex(digest.digest()), file.sha256)) {
+                } catch (IOException copyError) {
                     destination.delete();
-                    throw new IOException("Hardlink fallback copy failed verification: " + file.path,
-                            linkError);
+                    throw copyError;
                 }
-                chmod(destination, file.mode);
+                if (copied != targetMetadata.size ||
+                        !constantTimeEquals(toHex(digest.digest()), targetMetadata.sha256)) {
+                    destination.delete();
+                    throw new IOException("Hardlink fallback copy failed target-file verification: "
+                            + file.path, linkError);
+                }
+                chmod(destination, targetMetadata.mode);
             }
         }
 
