@@ -101,6 +101,31 @@ def main() -> None:
         fail("DesktopHelper still requires WinHandler.")
     write(desktop_helper, text)
 
+    # Relative mouse capture currently has no NEX host-input bridge. Retain the
+    # normal X11 pointer events and make the unsupported relative branch inert.
+    input_manager = dst / "xserver/InputDeviceManager.java"
+    text = input_manager.read_text(encoding="utf-8")
+    text = text.replace("import com.winlator.winhandler.MouseEventFlags;\\n", "")
+    text = text.replace("import com.winlator.winhandler.WinHandler;\\n", "")
+    text = text.replace(
+        "        if (xServer.isRelativeMouseMovement()) {\\n"
+        "            WinHandler winHandler = xServer.getWinHandler();\\n"
+        "            int wheelDelta = button == Pointer.Button.BUTTON_SCROLL_UP ? MOUSE_WHEEL_DELTA : (button == Pointer.Button.BUTTON_SCROLL_DOWN ? -MOUSE_WHEEL_DELTA : 0);\\n"
+        "            winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, true), 0, 0, wheelDelta);\\n"
+        "        }",
+        "        if (xServer.isRelativeMouseMovement()) return;"
+    )
+    text = text.replace(
+        "        if (xServer.isRelativeMouseMovement()) {\\n"
+        "            WinHandler winHandler = xServer.getWinHandler();\\n"
+        "            winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, false), 0, 0, 0);\\n"
+        "        }",
+        "        if (xServer.isRelativeMouseMovement()) return;"
+    )
+    if "WinHandler" in text or "MouseEventFlags" in text:
+        fail("InputDeviceManager still requires WinHandler.")
+    write(input_manager, text)
+
     # Keep this X server implementation independent of Winlator's container/launcher.
     for path in dst.rglob("*.java"):
         text = path.read_text(encoding="utf-8")

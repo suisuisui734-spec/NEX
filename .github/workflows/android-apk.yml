@@ -11,6 +11,7 @@ on:
       - 'android/**'
       - 'include/**'
       - 'src/**'
+      - 'tools/vendor_winlator_xserver.py'
   pull_request:
     branches: [main]
     paths:
@@ -22,6 +23,7 @@ on:
       - 'android/**'
       - 'include/**'
       - 'src/**'
+      - 'tools/vendor_winlator_xserver.py'
   workflow_dispatch:
 jobs:
   android-apk:
