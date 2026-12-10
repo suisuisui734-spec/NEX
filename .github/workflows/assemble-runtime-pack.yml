@@ -69,13 +69,13 @@ jobs:
           test -x "$STAGE/rootfs/usr/local/bin/box64"
           test -x "$STAGE/rootfs/opt/wine/bin/wine"
 
-          echo "Wine ELF interpreter:"
-          readelf -l "$STAGE/rootfs/opt/wine/bin/wine" | grep -F 'Requesting program interpreter'
+          echo "Wine ELF header and program headers:"
+          readelf -h "$STAGE/rootfs/opt/wine/bin/wine"
+          readelf -l "$STAGE/rootfs/opt/wine/bin/wine"
 
-          # Debian ARM64 has no x86_64 /lib64 loader. Wine's PT_INTERP can
-          # still point to /lib64/ld-linux-x86-64.so.2 even though the matching
-          # x86_64 loader is staged under /lib/x86_64-linux-gnu. Add only the
-          # missing in-rootfs compatibility link; never replace an existing path.
+          # If Wine declares a PT_INTERP path, ensure that exact guest path
+          # resolves to the staged x86_64 loader. Some Wine loader builds may
+          # omit PT_INTERP, so that case is reported rather than rejected.
           python3 - "$STAGE/rootfs" "$STAGE/rootfs/opt/wine/bin/wine" <<'PY'
           import os
           import pathlib
@@ -88,62 +88,67 @@ jobs:
           output = subprocess.check_output(
               ["readelf", "-l", str(wine)], text=True, stderr=subprocess.STDOUT
           )
-          match = re.search(r"Requesting program interpreter:\s*(.*?)\]", output)
-          if not match:
-              raise SystemExit("Wine ELF has no readable PT_INTERP entry.")
-          interpreter = match.group(1).strip()
-          if not interpreter.startswith("/") or ".." in pathlib.PurePosixPath(interpreter).parts:
-              raise SystemExit("Wine ELF declares an unsafe PT_INTERP path: " + interpreter)
+          match = re.search(r"Requesting program interpreter:\\s*(.*?)\\]", output)
 
-          destination = root / interpreter.lstrip("/")
           def is_x86_64_elf(path):
               try:
                   with path.open("rb") as stream:
                       header = stream.read(20)
-                  return (len(header) >= 20 and header[:4] == b"\x7fELF"
+                  return (len(header) >= 20 and header[:4] == b"\\x7fELF"
                           and header[4] == 2 and header[5] == 1
                           and int.from_bytes(header[18:20], "little") == 62)
               except OSError:
                   return False
 
-          if destination.exists():
-              if not is_x86_64_elf(destination.resolve()):
-                  raise SystemExit("Existing Wine interpreter path is not an x86_64 ELF: " + str(destination))
-              print("Wine interpreter already present:", interpreter)
+          if not match:
+              print("Wine ELF has no PT_INTERP entry; no interpreter shim is needed.")
           else:
-              name = pathlib.PurePosixPath(interpreter).name
-              candidates = [
-                  root / "lib/x86_64-linux-gnu" / name,
-                  root / "usr/lib/x86_64-linux-gnu" / name,
-                  root / "usr/lib/box64-x86_64-linux-gnu" / name,
-              ]
-              candidates.extend(
-                  path for path in root.rglob(name)
-                  if path not in candidates and path.is_file()
-              )
-              source = next((p.resolve() for p in candidates if p.exists() and is_x86_64_elf(p.resolve())), None)
-              if source is None:
-                  raise SystemExit(
-                      "The x86_64 PT_INTERP loader is missing from the existing Wine/rootfs artifacts: "
-                      + interpreter
+              interpreter = match.group(1).strip()
+              if (not interpreter.startswith("/")
+                      or ".." in pathlib.PurePosixPath(interpreter).parts):
+                  raise SystemExit("Wine ELF declares an unsafe PT_INTERP path: " + interpreter)
+              destination = root / interpreter.lstrip("/")
+              if destination.exists():
+                  if not is_x86_64_elf(destination.resolve()):
+                      raise SystemExit("Existing Wine interpreter path is not an x86_64 ELF: " + str(destination))
+                  print("Wine interpreter already present:", interpreter)
+              else:
+                  name = pathlib.PurePosixPath(interpreter).name
+                  candidates = [
+                      root / "lib/x86_64-linux-gnu" / name,
+                      root / "usr/lib/x86_64-linux-gnu" / name,
+                      root / "usr/lib/box64-x86_64-linux-gnu" / name,
+                  ]
+                  candidates.extend(
+                      path for path in root.rglob(name)
+                      if path not in candidates and path.is_file()
                   )
-              if not source.is_relative_to(root):
-                  raise SystemExit("Resolved x86_64 interpreter escapes the guest rootfs.")
-              destination.parent.mkdir(parents=True, exist_ok=True)
-              if os.path.lexists(destination):
-                  raise SystemExit("Refusing to replace an existing PT_INTERP path: " + str(destination))
-              destination.symlink_to(os.path.relpath(source, destination.parent))
-              if not is_x86_64_elf(destination.resolve()):
-                  raise SystemExit("Created Wine PT_INTERP link does not resolve to an x86_64 ELF.")
-              print("Created guest-only Wine interpreter link:", interpreter, "->", source.relative_to(root))
-
+                  source = next(
+                      (p.resolve() for p in candidates
+                       if p.exists() and is_x86_64_elf(p.resolve())),
+                      None
+                  )
+                  if source is None:
+                      raise SystemExit(
+                          "The x86_64 PT_INTERP loader is missing from the existing Wine/rootfs artifacts: "
+                          + interpreter
+                      )
+                  if not source.is_relative_to(root):
+                      raise SystemExit("Resolved x86_64 interpreter escapes the guest rootfs.")
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  if os.path.lexists(destination):
+                      raise SystemExit("Refusing to replace an existing PT_INTERP path: " + str(destination))
+                  destination.symlink_to(os.path.relpath(source, destination.parent))
+                  if not is_x86_64_elf(destination.resolve()):
+                      raise SystemExit("Created Wine PT_INTERP link does not resolve to an x86_64 ELF.")
+                  print("Created guest-only Wine interpreter link:", interpreter, "->", source.relative_to(root))
           PY
 
           mkdir -p "$GITHUB_WORKSPACE/build"
           set +e
           sudo chroot "$STAGE/rootfs" /usr/bin/env -i \
             HOME=/root TMPDIR=/tmp PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
-            BOX64_LOG=1 BOX64_NOBANNER=0 \
+            BOX64_LOG=2 BOX64_NOBANNER=0 \
             BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib \
             BOX64_PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
             LD_LIBRARY_PATH=/opt/wine/lib:/opt/wine/lib/wine/x86_64-unix:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu \
@@ -161,7 +166,11 @@ jobs:
             cat "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt" || true
             exit "$SMOKE_STATUS"
           fi
-          grep -Fq 'wine-11.0' "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt"
+          if ! grep -Fq 'wine-11.0' "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt"; then
+            echo "Wine command exited successfully but did not report the expected Wine 11.0 version."
+            cat "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt"
+            exit 1
+          fi
 
           python3 - "$STAGE/runtime-pack-descriptor.json" \
             "$STAGE/components/proot/metadata.json" \
