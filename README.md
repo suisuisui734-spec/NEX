@@ -107,7 +107,7 @@ Wine entrypoint: `rootfs/opt/wine/bin/wine`. A CI-verified `.nexpak` is a runtim
 - Physical Android validation of the assembled PRoot + glibc rootfs + Box64 + Wine Runtime Pack. CI verifies assembly and runs the Wine version smoke test, but this is not a substitute for a device test.
 - Linux rootfs owner/group IDs, device nodes, FIFOs and sockets; special filesystem objects are rejected instead of silently flattened.
 - Signed runtime catalog and runtime download/update manager.
-- Wine prefix creation/repair and full Proton/Steam environment.
+- Wine prefix repair/reset UI and full Proton/Steam environment. Android prefix initialization now verifies registry files, Windows system32, the C: symlink target and serializes the shared runtime session, but still needs physical-device testing.
 - DXVK/VKD3D activation, graphics surface/swapchain path and Mali-specific game validation.
 - Real Windows game execution tests on an Android device; the PRoot bridge is compiled and unit-tested but has not been exercised against a production runtime on hardware.
 - FPS/frametime/thermal comparisons. No performance gain is claimed before measurement.
