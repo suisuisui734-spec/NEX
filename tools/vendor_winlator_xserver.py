@@ -253,7 +253,10 @@ final class RenderableWindow {
     text = text.replace(
         "    private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();",
         "    private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();\n"
-        "    private volatile int renderableWindowCount;"
+        "    private volatile int renderableWindowCount;\n"
+        "    private volatile float framesPerSecond;\n"
+        "    private long fpsWindowStartNanos;\n"
+        "    private int fpsWindowFrameCount;"
     )
     render_loop = """                if (!window.content.isOffscreenStorage()) {
                     renderWindowDrawable(window.content, window.rootX, window.rootY, window.transparent, window.fullscreenTransformation);
@@ -264,6 +267,12 @@ final class RenderableWindow {
                         """                if (!window.content.isOffscreenStorage()) {
                     renderWindowWithShape(window);
                 }""")
+
+    frame_rate_anchor = "    public void onDrawFrame(GL10 gl) {\n"
+    if text.count(frame_rate_anchor) != 1:
+        fail("GLRenderer frame callback anchor not found exactly once.")
+    text = text.replace(frame_rate_anchor,
+                        frame_rate_anchor + "        recordFrameRate();\n")
 
     method_anchor = "    private void renderWindows() {\n"
     if method_anchor not in text:
@@ -339,7 +348,29 @@ final class RenderableWindow {
     getter_anchor = "    public void setCursorVisible(boolean cursorVisible) {\n"
     if getter_anchor not in text:
         fail("GLRenderer cursor API anchor not found.")
+    frame_rate_methods = """    private void recordFrameRate() {
+        long now = System.nanoTime();
+        if (fpsWindowStartNanos == 0L) {
+            fpsWindowStartNanos = now;
+            fpsWindowFrameCount = 1;
+            return;
+        }
+        fpsWindowFrameCount++;
+        long elapsed = now - fpsWindowStartNanos;
+        if (elapsed >= 1000000000L) {
+            framesPerSecond = (float)(fpsWindowFrameCount * 1000000000.0 / elapsed);
+            fpsWindowFrameCount = 0;
+            fpsWindowStartNanos = now;
+        }
+    }
+
+    public float getFramesPerSecond() {
+        return framesPerSecond;
+    }
+
+"""
     text = text.replace(getter_anchor,
+                        frame_rate_methods +
                         "    public int getRenderableWindowCount() { return renderableWindowCount; }\n\n" +
                         getter_anchor)
     write(renderer, text)
