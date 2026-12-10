@@ -42,6 +42,37 @@ if(ANDROID)
     CXX_EXTENSIONS OFF
     OUTPUT_NAME "nex_android"
   )
+
+  # Populated from the pinned LGPL Winlator-App source by the vendor script.
+  set(NEX_XSERVER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/android/winlator")
+  if(NOT EXISTS "${NEX_XSERVER_ROOT}/src/xconnector_epoll.c")
+    message(FATAL_ERROR "X Server sources missing. Run tools/vendor_winlator_xserver.py.")
+  endif()
+  add_library(nex_xserver SHARED
+    ${NEX_XSERVER_ROOT}/src/drawable.c
+    ${NEX_XSERVER_ROOT}/src/gpu_image.c
+    ${NEX_XSERVER_ROOT}/src/gpu_helper.c
+    ${NEX_XSERVER_ROOT}/src/sysvshared_memory.c
+    ${NEX_XSERVER_ROOT}/src/xconnector_epoll.c
+    ${NEX_XSERVER_ROOT}/src/xinput_stream.c
+    ${NEX_XSERVER_ROOT}/src/xoutput_stream.c
+    ${NEX_XSERVER_ROOT}/src/arrays.c
+    ${NEX_XSERVER_ROOT}/src/ring_buffer.c
+    ${NEX_XSERVER_ROOT}/src/wine_registry_editor.c
+  )
+  target_include_directories(nex_xserver PRIVATE "${NEX_XSERVER_ROOT}/include")
+  target_compile_options(nex_xserver PRIVATE -O2 -Wno-unused-function -Wimplicit-function-declaration)
+  find_library(NEX_LOG_LIBRARY log REQUIRED)
+  find_library(NEX_ANDROID_LIBRARY android REQUIRED)
+  find_library(NEX_JNIGRAPHICS_LIBRARY jnigraphics REQUIRED)
+  find_library(NEX_EGL_LIBRARY EGL REQUIRED)
+  find_library(NEX_GLES2_LIBRARY GLESv2 REQUIRED)
+  find_library(NEX_GLES3_LIBRARY GLESv3 REQUIRED)
+  target_link_libraries(nex_xserver PRIVATE
+    ${NEX_LOG_LIBRARY} ${NEX_ANDROID_LIBRARY} ${NEX_JNIGRAPHICS_LIBRARY}
+    ${NEX_EGL_LIBRARY} ${NEX_GLES2_LIBRARY} ${NEX_GLES3_LIBRARY}
+  )
+  set_target_properties(nex_xserver PROPERTIES OUTPUT_NAME "nex_xserver")
 else()
   target_compile_definitions(nex_core PUBLIC NEX_PLATFORM_HOST=1)
 endif()

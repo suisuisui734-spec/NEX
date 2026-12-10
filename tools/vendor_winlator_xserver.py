@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Prepare the pinned Winlator-App LGPL X11 server and GLES renderer for NEX."""
+from __future__ import annotations
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+
+PINNED_COMMIT = "f8a211ce7fd776de9a2642b45d166016876eaa86"
+PACKAGES = ("xserver", "xconnector", "renderer", "math")
+CORE_FILES = ("Bitmask.java", "Callback.java", "ImageUtils.java")
+NATIVE_SOURCES = (
+    "drawable.c", "gpu_image.c", "gpu_helper.c", "sysvshared_memory.c",
+    "xconnector_epoll.c", "xinput_stream.c", "xoutput_stream.c",
+    "arrays.c", "ring_buffer.c", "wine_registry_editor.c",
+)
+
+def fail(message: str) -> None:
+    raise SystemExit("ERROR: " + message)
+
+def write(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8", newline="\n")
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("upstream", type=Path)
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1])
+    args = parser.parse_args()
+    upstream, repo = args.upstream.resolve(), args.repo.resolve()
+    src = upstream / "app/src/main/java/com/winlator"
+    cpp = upstream / "app/src/main/cpp/winlator"
+    if not src.is_dir() or not cpp.is_dir():
+        fail("Winlator-App checkout is incomplete.")
+    if (upstream / ".git").exists():
+        commit = subprocess.check_output(
+            ["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True
+        ).strip()
+        if commit != PINNED_COMMIT:
+            fail(f"upstream pin mismatch: expected {PINNED_COMMIT}, got {commit}")
+
+    dst = repo / "android-app/src/main/java/com/winlator"
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True)
+    for package in PACKAGES:
+        shutil.copytree(src / package, dst / package)
+    (dst / "core").mkdir(exist_ok=True)
+    for name in CORE_FILES:
+        shutil.copy2(src / "core" / name, dst / "core" / name)
+    (dst / "widget").mkdir(exist_ok=True)
+    shutil.copy2(src / "widget/XServerView.java", dst / "widget/XServerView.java")
+
+    # Adapt XServer from the full Winlator app host to a plain Android Activity.
+    server = dst / "xserver/XServer.java"
+    text = server.read_text(encoding="utf-8")
+    text = text.replace("import com.winlator.XServerDisplayActivity;", "import android.app.Activity;")
+    text = text.replace("import com.winlator.contentdialog.DebugDialog;", "import android.util.Log;")
+    text = text.replace("import com.winlator.winhandler.WinHandler;", "")
+    text = text.replace("public final XServerDisplayActivity activity;", "public final Activity activity;")
+    text = text.replace("private WinHandler winHandler;", "private WindowFocusController windowFocusController;")
+    text = text.replace("public XServer(XServerDisplayActivity activity, ScreenInfo screenInfo)",
+                        "public XServer(Activity activity, ScreenInfo screenInfo)")
+    text = text.replace(
+        "public class XServer {\n",
+        "public class XServer {\n"
+        "    public interface WindowFocusController { void bringToFront(String className, long handle); }\n"
+    )
+    text = text.replace(
+        "    public void setWinHandler(WinHandler winHandler) {\n"
+        "        this.winHandler = winHandler;\n"
+        "    }\n\n"
+        "    public WinHandler getWinHandler() {\n"
+        "        return winHandler;\n"
+        "    }\n",
+        "    public void setWindowFocusController(WindowFocusController controller) {\n"
+        "        this.windowFocusController = controller;\n"
+        "    }\n\n"
+        "    public void bringToFront(String className, long handle) {\n"
+        "        if (windowFocusController != null) windowFocusController.bringToFront(className, handle);\n"
+        "    }\n"
+    )
+    text = text.replace(
+        '        DebugDialog debugDialog = activity.getDebugDialog();\n'
+        '        if (debugDialog != null) debugDialog.call("xserver:"+line);',
+        '        Log.d("NEX-XSERVER", line);'
+    )
+    if any(token in text for token in ("XServerDisplayActivity", "DebugDialog", "WinHandler")):
+        fail("XServer application-host references remain after adaptation.")
+    if "setWindowFocusController" not in text or "bringToFront(String className" not in text:
+        fail("XServer focus-controller adapter was not installed.")
+    write(server, text)
+
+    desktop_helper = dst / "xserver/DesktopHelper.java"
+    text = desktop_helper.read_text(encoding="utf-8")
+    text = text.replace("import androidx.collection.ArrayMap;", "import android.util.ArrayMap;")
+    text = text.replace("import com.winlator.winhandler.WinHandler;", "")
+    text = text.replace("        WinHandler winHandler = xServer.getWinHandler();\n", "")
+    text = text.replace("winHandler.bringToFront(", "xServer.bringToFront(")
+    if "WinHandler" in text or "winHandler" in text:
+        fail("DesktopHelper still requires WinHandler.")
+    write(desktop_helper, text)
+
+    # Keep this X server implementation independent of Winlator's container/launcher.
+    for path in dst.rglob("*.java"):
+        text = path.read_text(encoding="utf-8")
+        text = text.replace("import androidx.collection.ArrayMap;", "import android.util.ArrayMap;")
+        text = text.replace('System.loadLibrary("winlator")', 'System.loadLibrary("nex_xserver")')
+        if path.name == "GLRenderer.java":
+            text = text.replace("import com.winlator.R;", "import com.suisuisui.nex.R;")
+        write(path, text)
+
+    # The NEX Vulkan probe owns GPU identification; the display bridge needs only
+    # the EGL context-sharing entry point from the upstream helper.
+    write(dst / "core/GPUHelper.java", """package com.winlator.core;
+
+public abstract class GPUHelper {
+    static {
+        System.loadLibrary("nex_xserver");
+    }
+    public static native void setGlobalEGLContext();
+}
+""")
+    write(dst / "xconnector/UnixSocketConfig.java", """package com.winlator.xconnector;
+
+import java.io.File;
+
+public final class UnixSocketConfig {
+    public final String path;
+    public UnixSocketConfig(String path) {
+        if (path == null || !path.startsWith("/")) {
+            throw new IllegalArgumentException("X11 socket path must be absolute.");
+        }
+        this.path = path;
+        File parent = new File(path).getParentFile();
+        if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) {
+            throw new IllegalStateException("Cannot create X11 socket directory.");
+        }
+        File socket = new File(path);
+        if (socket.exists() && !socket.delete()) {
+            throw new IllegalStateException("Cannot remove stale X11 socket.");
+        }
+    }
+}
+""")
+
+    native_dst = repo / "android/winlator"
+    if native_dst.exists():
+        shutil.rmtree(native_dst)
+    shutil.copytree(cpp, native_dst)
+    for name in NATIVE_SOURCES:
+        if not (native_dst / "src" / name).is_file():
+            fail("Missing required native source: " + name)
+
+    cursor = upstream / "app/src/main/res/drawable-hdpi/cursor.png"
+    if not cursor.is_file():
+        fail("Upstream X11 cursor asset is missing.")
+    cursor_dst = repo / "android-app/src/main/res/drawable-hdpi/cursor.png"
+    cursor_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cursor, cursor_dst)
+
+    license_source = upstream / "LICENSE"
+    if not license_source.is_file():
+        fail("Upstream LGPL license file is missing.")
+    license_dst = repo / "android-app/src/main/assets/THIRD_PARTY_LICENSES/Winlator-App-LICENSE.txt"
+    license_dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(license_source, license_dst)
+
+    forbidden = ("com.winlator.XServerDisplayActivity",
+                 "com.winlator.winhandler.WinHandler",
+                 "com.winlator.contentdialog.DebugDialog")
+    for path in dst.rglob("*.java"):
+        source = path.read_text(encoding="utf-8")
+        for token in forbidden:
+            if token in source:
+                fail(f"Unresolved Winlator host dependency {token} in {path}")
+    print("NEX X Server sources prepared from pinned Winlator-App commit " + PINNED_COMMIT)
+
+if __name__ == "__main__":
+    main()

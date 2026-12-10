@@ -11,8 +11,8 @@ android {
         applicationId = "com.suisuisui.nex"
         minSdk = 26
         targetSdk = 28
-        versionCode = 11
-        versionName = "0.15.1"
+        versionCode = 12
+        versionName = "0.16.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -31,6 +31,11 @@ android {
             path = file("../CMakeLists.txt")
             version = "3.22.1"
         }
+    }
+
+    dependencies {
+        implementation("androidx.annotation:annotation:1.8.2")
+        implementation("androidx.core:core:1.13.1")
     }
 
     compileOptions {

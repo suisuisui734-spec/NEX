@@ -8,6 +8,8 @@ on:
       - 'include/**'
       - 'src/**'
       - 'android/**'
+      - 'tools/vendor_winlator_xserver.py'
+      - 'android-app/**'
   pull_request:
     branches: [main]
     paths:
@@ -16,12 +18,22 @@ on:
       - 'include/**'
       - 'src/**'
       - 'android/**'
+      - 'tools/vendor_winlator_xserver.py'
+      - 'android-app/**'
   workflow_dispatch:
 jobs:
   android-arm64:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout pinned LGPL X Server implementation
+        uses: actions/checkout@v4
+        with:
+          repository: brunodev85/winlator-app
+          ref: f8a211ce7fd776de9a2642b45d166016876eaa86
+          path: vendor/winlator-app
+      - name: Prepare NEX desktop display sources
+        run: python3 tools/vendor_winlator_xserver.py vendor/winlator-app
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:

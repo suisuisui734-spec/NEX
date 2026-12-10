@@ -10,3 +10,9 @@ local.properties
 *.apk
 *.aab
 .DS_Store
+
+# Generated from pinned Winlator-App LGPL X server source at build time.
+/android/winlator/
+/android-app/src/main/java/com/winlator/
+/android-app/src/main/res/drawable-hdpi/cursor.png
+/android-app/src/main/assets/THIRD_PARTY_LICENSES/
