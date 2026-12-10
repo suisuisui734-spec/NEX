@@ -87,7 +87,7 @@ for arch, machine in expected.items():
             pe_offset = struct.unpack_from("<I", header, 0x3c)[0]
             stream.seek(pe_offset)
             signature = stream.read(6)
-        if len(signature) != 6 or signature[:4] != b"PE\\0\\0":
+        if len(signature) != 6 or signature[:4] != bytes((80, 69, 0, 0)):
             raise SystemExit(f"Invalid PE signature: {path}")
         actual = struct.unpack_from("<H", signature, 4)[0]
         if actual != machine:
