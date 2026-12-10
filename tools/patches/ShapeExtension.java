@@ -96,7 +96,7 @@ public final class ShapeExtension extends Extension
         private final boolean shaped;
 
         ShapeNotify(int windowId, int kind, int[] extents, boolean shaped) {
-            super(getFirstEventId());
+            super(0);
             this.windowId = windowId;
             this.kind = kind;
             this.extents = extents;
