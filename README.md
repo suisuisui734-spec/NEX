@@ -44,6 +44,15 @@ The current main branch assembles the existing PRoot, Debian Bookworm ARM64/glib
 - The Android installer UI now displays copy/extraction progress and offers cancellation. Its Android APK is rebuilt by the Android workflow after these changes.
 
 The remaining gate is a real install and launch test on Android hardware. No game compatibility, Mali rendering, FPS or thermal result is claimed yet.
+## Import Runtime Pack on Android
+
+1. Open the successful [NEX Runtime Pack assembly run](https://github.com/suisuisui734-spec/NEX/actions/runs/48440610837) and download the `nex-android-arm64-wine11-wow64-runtime-pack` artifact.
+2. Extract the downloaded GitHub Actions artifact ZIP on the phone. Do not select the outer artifact ZIP in NEX.
+3. In NEX, choose `nex-android-arm64-wine11-wow64.nexpak` with **Pilih .nexpak**.
+4. Choose the matching `nex-android-arm64-wine11-wow64.nexpak.sha256` with **Pilih .sha256**.
+5. Press **Pasang Runtime Pack**. NEX checks the package digest and manifest before extracting it into private app storage.
+
+The `.sha256` sidecar is a separate file produced alongside the `.nexpak`; the importer reads the 64-character digest from it. Both files must come from the same downloaded artifact.
 ## Build
 
 Requirements: JDK 17, Android SDK, NDK 26.3.11579264, CMake 3.22.1 and Gradle 8.9.
