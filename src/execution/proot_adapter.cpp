@@ -30,6 +30,10 @@ bool absolute_host_path(const std::string& value) {
     return !value.empty() && value.front() == '/' && !has_nul(value);
 }
 
+bool valid_drive_letter(char value) {
+    return value >= 'D' && value <= 'Z';
+}
+
 bool valid_guest_path(const std::string& value) {
     if (value.size() < 2U || value.front() != '/' || value.back() == '/' ||
         has_nul(value) || value.find('\\') != std::string::npos ||
@@ -219,6 +223,37 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
     std::string game_directory;
     std::string game_executable;
     std::string x_server_directory;
+    std::vector<ProotDriveMapping> drive_mappings;
+    if (config.drive_mappings.size() > 16U) {
+        plan.error = ProotLaunchError::InvalidPath;
+        return plan;
+    }
+    std::vector<bool> used_drive_letters(26U, false);
+    drive_mappings.reserve(config.drive_mappings.size());
+    for (const auto& mapping : config.drive_mappings) {
+        if (!valid_drive_letter(mapping.drive_letter) ||
+            !absolute_host_path(mapping.host_path) ||
+            mapping.host_path.find(':') != std::string::npos ||
+            !is_directory(mapping.host_path) || access(mapping.host_path.c_str(), R_OK | X_OK) != 0) {
+            plan.error = ProotLaunchError::InvalidPath;
+            return plan;
+        }
+        const std::size_t letter_index =
+            static_cast<std::size_t>(mapping.drive_letter - 'A');
+        if (used_drive_letters[letter_index]) {
+            plan.error = ProotLaunchError::InvalidPath;
+            return plan;
+        }
+        used_drive_letters[letter_index] = true;
+        std::string canonical_host;
+        if (!canonical_path(mapping.host_path, canonical_host) ||
+            canonical_host.find(':') != std::string::npos) {
+            plan.error = ProotLaunchError::InvalidPath;
+            return plan;
+        }
+        drive_mappings.push_back(ProotDriveMapping{mapping.drive_letter,
+                                                   std::move(canonical_host)});
+    }
     if (!canonical_path(config.rootfs_path, rootfs) ||
         !canonical_path(config.prefix_path, prefix) ||
         !canonical_path(config.working_directory, game_directory) ||
@@ -304,6 +339,19 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         config.wine_guest_path,
         wine_builtin ? relative_executable : "/mnt/nex-game/" + relative_executable
     };
+    if (!drive_mappings.empty()) {
+        std::vector<std::string> mount_arguments;
+        mount_arguments.reserve(drive_mappings.size() * 2U);
+        for (const auto& mapping : drive_mappings) {
+            const char lower_letter = static_cast<char>(
+                std::tolower(static_cast<unsigned char>(mapping.drive_letter)));
+            mount_arguments.emplace_back("-b");
+            mount_arguments.emplace_back(mapping.host_path + ":/mnt/nex-drive-" +
+                                         lower_letter);
+        }
+        plan.arguments.insert(plan.arguments.begin() + 15,
+                              mount_arguments.begin(), mount_arguments.end());
+    }
     if (!x_server_directory.empty()) {
         const std::vector<std::string> mount_arguments{
             "-b", x_server_directory + ":/tmp/.X11-unix"
