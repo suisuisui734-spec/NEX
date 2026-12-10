@@ -132,7 +132,6 @@ PY
 VERSION_TEXT="$(tr '\n' ' ' < "${OUT_DIR}/box64-version.txt")"
 GLIBC_VERSION="$(getconf GNU_LIBC_VERSION | awk '{print $2}')"
 BIN_SHA256="$(sha256sum "${BOX64_BIN}" | awk '{print $1}')"
-CONFIG_SHA256="$(sha256sum "${SOURCE_DIR}/system/box64.box64rc" | awk '{print $1}')"
 
 mkdir -p \
   "${STAGE_DIR}/rootfs/usr/local/bin" \
@@ -141,6 +140,9 @@ mkdir -p \
 install -m 0755 "${BOX64_BIN}" "${STAGE_DIR}/rootfs/usr/local/bin/box64"
 install -m 0644 "${SOURCE_DIR}/system/box64.box64rc" \
   "${STAGE_DIR}/rootfs/etc/box64.box64rc"
+python3 "${REPO_ROOT}/tools/patch_box64_mobile_profile.py" \
+  "${STAGE_DIR}/rootfs/etc/box64.box64rc" --max-cpu 8
+CONFIG_SHA256="$(sha256sum "${STAGE_DIR}/rootfs/etc/box64.box64rc" | awk '{print $1}')"
 if [[ -d "${SOURCE_DIR}/x64lib" ]]; then
   cp -a "${SOURCE_DIR}/x64lib" \
     "${STAGE_DIR}/rootfs/usr/lib/box64-x86_64-linux-gnu"
@@ -188,7 +190,8 @@ manifest = {
         "box32": False,
         "build_type": "RelWithDebInfo",
         "explicit_box64_launch": True,
-        "binfmt_misc_registration": False
+        "binfmt_misc_registration": False,
+        "mobile_cpu_profile": "BOX64_MAXCPU=8 for [wine] and [wine64]"
     },
     "install_overlay": {
         "binary": "rootfs/usr/local/bin/box64",
@@ -223,7 +226,7 @@ tar --sort=name --format=posix --pax-option=delete=atime,delete=ctime \
 sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
 sha256sum \
   "${BOX64_BIN}" \
-  "${SOURCE_DIR}/system/box64.box64rc" \
+  "${STAGE_DIR}/rootfs/etc/box64.box64rc" \
   "${ARCHIVE}" > "${OUT_DIR}/SHA256SUMS"
 
 printf '\nBox64 Linux/glibc build verified.\n'
