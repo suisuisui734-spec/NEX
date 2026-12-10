@@ -26,8 +26,8 @@ BOX64_MAXCPU=64
 BOX64_MAXCPU=4
 """
         result = MODULE.patch_text(source, 8)
-        self.assertIn("[wine]\nBOX64_MAXCPU=8 ; NEX ARM64 mobile profile", result)
-        self.assertIn("[wine64]\nBOX64_MAXCPU=8 ; NEX ARM64 mobile profile", result)
+        self.assertIn("[wine]\nBOX64_MAXCPU=8 # NEX ARM64 mobile profile", result)
+        self.assertIn("[wine64]\nBOX64_MAXCPU=8 # NEX ARM64 mobile profile", result)
         self.assertIn("[SomeGame.exe]\nBOX64_MAXCPU=4", result)
         self.assertEqual(result.count("BOX64_MAXCPU=8"), 2)
 
