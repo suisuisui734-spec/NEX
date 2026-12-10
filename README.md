@@ -1,5 +1,26 @@
 # NEX — Native Execution System
 
+## Project direction and implementation priority
+
+NEX is primarily an Android ARM64 Windows execution system, not a launcher/UI redesign project. The launcher is only a thin control surface; the execution backend, runtime integrity and device compatibility take priority.
+
+The target execution chain is:
+
+Android ARM64/Bionic -> PRoot -> Debian ARM64/glibc rootfs -> Box64 ARM64 dynarec -> Wine 11 WoW64 x86_64 -> Windows application/game.
+
+The graphics policy is Mali-first and vendor-driver-respecting: detect the actual Vulkan implementation, use the device's supported system stack, and never force Turnip on Mali. Modular profiles and optimizations must be validated by measured launch reliability, CPU overhead, frame time, memory use and thermals; no "native-like" percentage or FPS gain is claimed without repeatable device benchmarks.
+
+### Active order of work
+
+1. Make Runtime Pack install deterministic on Android, including symlink/hardlink fidelity and checksum validation.
+2. Prove the full PRoot -> glibc -> Box64 -> Wine chain on physical Android hardware.
+3. Verify prefix creation, Windows executable launch, process lifecycle and file access.
+4. Establish Mali Vulkan surface/swapchain and renderer compatibility without replacing vendor drivers.
+5. Add measurements and optimize Box64/Wine/graphics integration based on observed bottlenecks.
+6. Keep the game library UI minimal; universal game-library polish is secondary until the execution path is proven.
+
+Folder scanning and the Play button are experimental UI integration, not evidence of successful Windows game execution. Any feature that cannot correctly map Android storage to the guest Linux filesystem must remain disabled or clearly marked until implemented and device-tested.
+
 NEX is an ARM64-first Android runtime orchestration project with a Mali-first graphics policy. Its Windows compatibility path is based on established components rather than claiming that Wine or Box64 makes a Windows game native.
 
 ## Current implementation
