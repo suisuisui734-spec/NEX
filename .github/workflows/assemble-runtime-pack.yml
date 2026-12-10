@@ -259,7 +259,7 @@ jobs:
           with open(rootfs_path,encoding="utf-8") as f: rootfs=json.load(f)
           with open(wine_path,encoding="utf-8") as f: wine=json.load(f)
           descriptor={
-            "pack_id":"nex-android-arm64","version":"0.13.1",
+            "pack_id":"nex-android-arm64","version":"0.13.2",
             "target":{"os":"android","abi":"arm64-v8a","host_libc":"bionic",
                       "runtime_libc":"glibc","min_api":26},
             "components":[
