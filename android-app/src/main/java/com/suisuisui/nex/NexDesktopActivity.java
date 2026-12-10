@@ -285,6 +285,16 @@ public final class NexDesktopActivity extends Activity {
 
     private void startExplorerAndGame() {
         if (isFinishing() || isDestroyed()) return;
+
+        // Play mode starts the selected executable directly after wineboot has
+        // completed. Desktop mode is a separate, Explorer-only session.
+        if (sessionStartGame) {
+            statusView.setText("Wine prefix siap · menjalankan game...");
+            handler.postDelayed(this::launchGameProcess, 100L);
+            scheduleProcessPoll();
+            return;
+        }
+
         statusView.setText("Wine prefix siap · membuka desktop...");
         NexBridge.ProotLaunchResult shell = NexBridge.launchProot(
                 required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
@@ -295,17 +305,10 @@ public final class NexDesktopActivity extends Activity {
                 sessionEnvironmentNames, sessionEnvironmentValues, sessionArchitecture);
         if (shell.success()) {
             desktopShellHandle = shell.handle;
-            statusView.setText("Desktop Wine aktif · membuka game...");
+            statusView.setText("Desktop Windows siap. Mode desktop saja.");
         } else {
-            statusView.setText("Explorer gagal · kode " + shell.launchError +
-                    " · errno " + shell.systemError + ". Mencoba game di X Server.");
-        }
-        if (sessionStartGame) {
-            handler.postDelayed(this::launchGameProcess, shell.success() ? 700L : 100L);
-        } else {
-            statusView.setText(shell.success()
-                    ? "Desktop Windows siap. Mode desktop saja."
-                    : "X Server aktif, tetapi Wine Explorer gagal dibuka.");
+            statusView.setText("Desktop Explorer gagal · kode " + shell.launchError +
+                    " · errno " + shell.systemError);
         }
         scheduleProcessPoll();
     }
