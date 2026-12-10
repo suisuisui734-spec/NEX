@@ -199,6 +199,7 @@ public final class NexDesktopActivity extends Activity {
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
             String rootfsPath = required(EXTRA_ROOTFS);
+            logWineBuiltinDiagnostics(rootfsPath);
             File guestTempDirectory = new File(rootfsPath, "tmp");
             if (!guestTempDirectory.isDirectory() && !guestTempDirectory.mkdirs()) {
                 throw new IllegalStateException("Tidak bisa membuat /tmp di Linux rootfs.");
@@ -410,6 +411,29 @@ public final class NexDesktopActivity extends Activity {
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         } catch (java.io.IOException error) {
             android.util.Log.e("NEX-DESKTOP", "Cannot append session diagnostic", error);
+        }
+    }
+
+    private void logWineBuiltinDiagnostics(String rootfsPath) {
+        appendSessionLog("[NEX][WINE] Checking installed PE builtin modules before wineboot.");
+        String[] architectures = {"x86_64", "i386"};
+        String[] modules = {
+                "start.exe", "ntdll.dll", "kernel32.dll",
+                "user32.dll", "shell32.dll", "ucrtbase.dll"
+        };
+        for (String architecture : architectures) {
+            File directory = new File(rootfsPath,
+                    "opt/wine/lib/wine/" + architecture + "-windows");
+            appendSessionLog("[NEX][WINE] PE directory " + architecture +
+                    " exists=" + directory.isDirectory() +
+                    " readable=" + directory.canRead());
+            for (String module : modules) {
+                File file = new File(directory, module);
+                appendSessionLog("[NEX][WINE] " + architecture + "/" + module +
+                        " exists=" + file.isFile() +
+                        " readable=" + file.canRead() +
+                        " bytes=" + (file.isFile() ? file.length() : 0L));
+            }
         }
     }
 
