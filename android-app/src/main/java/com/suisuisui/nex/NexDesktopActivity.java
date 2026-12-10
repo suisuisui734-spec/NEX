@@ -1033,7 +1033,12 @@ public final class NexDesktopActivity extends Activity {
                                 "registry files, Windows system32 and dosdevices/c: are valid.");
                         startExplorerAndGame();
                     } else {
-                        String issue = winePrefixHealthIssue();
+                        String issue;
+                        try {
+                            issue = winePrefixHealthIssue();
+                        } catch (java.io.IOException error) {
+                            issue = "Pemeriksaan prefix gagal: " + error.getMessage();
+                        }
                         statusView.setText("Wineboot selesai, tetapi Wine prefix belum sehat: " +
                                 (issue == null ? "validasi prefix gagal." : issue) +
                                 " Game tidak dijalankan. Tekan LOG untuk diagnostik.");
