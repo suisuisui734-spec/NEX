@@ -198,7 +198,7 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/build"
           set +e
           sudo env -i \
-            HOME=/root TMPDIR=/tmp PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
+            HOME=/root TMPDIR=/tmp PATH=/opt/wine/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             BOX64_LOG=2 BOX64_NOBANNER=0 \
             BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib \
             BOX64_PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
