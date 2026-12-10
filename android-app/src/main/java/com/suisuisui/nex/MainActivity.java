@@ -11,11 +11,13 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.io.File;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -41,6 +43,12 @@ public final class MainActivity extends Activity {
     private Spinner prefixArchitecture;
     private TextView statusView;
     private TextView packStatusView;
+    private Button runtimePackButton;
+    private Button cancelPackButton;
+    private ProgressBar packProgressBar;
+    private volatile boolean runtimePackInProgress = false;
+    private volatile boolean runtimePackCancelRequested = false;
+
     private Button launchButton;
     private Button pollButton;
     private Button stopButton;
@@ -100,9 +108,21 @@ public final class MainActivity extends Activity {
 
         addLabel(content, "Runtime Pack — SHA-256 from trusted release");
         packSha256 = addPathField(content, "64-character archive SHA-256");
-        Button installPackButton = addButton(content, "Import & verify Runtime Pack (.nexpak)");
+        runtimePackButton = addButton(content, "Import & verify Runtime Pack (.nexpak)");
         packStatusView = addLabel(content, "No runtime pack imported in this session.");
-        installPackButton.setOnClickListener(view -> chooseRuntimePack());
+        packProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        packProgressBar.setMax(100);
+        packProgressBar.setVisibility(android.view.View.GONE);
+        content.addView(packProgressBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        cancelPackButton = addButton(content, "Cancel installation");
+        cancelPackButton.setVisibility(android.view.View.GONE);
+        cancelPackButton.setOnClickListener(view -> {
+            runtimePackCancelRequested = true;
+            cancelPackButton.setEnabled(false);
+            packStatusView.setText("Cancellation requested. Cleaning the temporary installation...");
+        });
+        runtimePackButton.setOnClickListener(view -> chooseRuntimePack());
 
         addLabel(content, "PRoot Android executable");
         prootPath = addPathField(content, "/private/runtime/path/proot");
@@ -208,6 +228,7 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseRuntimePack() {
+        if (runtimePackInProgress) return;
         String digest = packSha256.getText().toString().trim();
         if (!digest.matches("(?i)[0-9a-f]{64}")) {
             packStatusView.setText(
@@ -239,12 +260,46 @@ public final class MainActivity extends Activity {
             packStatusView.setText("Stop the tracked process before replacing runtime files.");
             return;
         }
+        if (runtimePackInProgress) return;
+
         final String expectedDigest = packSha256.getText().toString().trim();
-        packStatusView.setText("Verifying archive digest, manifest, ABI and component files...");
+        runtimePackInProgress = true;
+        runtimePackCancelRequested = false;
+        setPackInstalling(true);
+        packStatusView.setText("Preparing secure Runtime Pack import...");
+
         runtimePackExecutor.execute(() -> {
             try {
                 RuntimePackManager.InstalledPack pack = RuntimePackManager.install(
-                        getApplicationContext(), source, expectedDigest);
+                        getApplicationContext(), source, expectedDigest,
+                        new RuntimePackManager.InstallProgressListener() {
+                            @Override
+                            public void onProgress(String stage, long completedBytes, long totalBytes) {
+                                runOnUiThread(() -> {
+                                    if (isFinishing() || !runtimePackInProgress) return;
+                                    if (totalBytes > 0L) {
+                                        int percent = (int) Math.min(100L,
+                                                (completedBytes * 100L) / totalBytes);
+                                        packProgressBar.setIndeterminate(false);
+                                        packProgressBar.setProgress(percent);
+                                        packStatusView.setText(stage + " • " + percent + "% (" +
+                                                formatMegabytes(completedBytes) + " / " +
+                                                formatMegabytes(totalBytes) + ")");
+                                    } else {
+                                        packProgressBar.setIndeterminate(true);
+                                        packStatusView.setText(stage + " • " +
+                                                formatMegabytes(completedBytes) + " processed");
+                                    }
+                                });
+                            }
+
+                            @Override
+                            public boolean isCancelled() {
+                                return runtimePackCancelRequested ||
+                                        Thread.currentThread().isInterrupted();
+                            }
+                        });
+
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     prootPath.setText(pack.prootExecutable.getAbsolutePath());
@@ -263,18 +318,44 @@ public final class MainActivity extends Activity {
                             "PRoot: Android ARM64/Bionic\n" +
                             "Box64: AArch64/glibc inside Linux rootfs\n" +
                             "Wine: x86_64 Linux guest ELF\n" +
-                            "Rootfs metadata restored. PRoot launch controls are available."
+                            "Runtime paths saved. Launch controls are available."
                     );
                     updateLaunchControls();
+                });
+            } catch (InterruptedIOException error) {
+                runOnUiThread(() -> {
+                    if (!isFinishing()) packStatusView.setText("Runtime Pack installation cancelled.");
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     if (!isFinishing()) {
-                        packStatusView.setText("Runtime pack rejected: " + error.getMessage());
+                        packStatusView.setText("Runtime Pack rejected: " + error.getMessage());
                     }
+                });
+            } finally {
+                runtimePackInProgress = false;
+                runtimePackCancelRequested = false;
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    setPackInstalling(false);
+                    updateLaunchControls();
                 });
             }
         });
+    }
+
+    private String formatMegabytes(long bytes) {
+        return String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private void setPackInstalling(boolean installing) {
+        runtimePackButton.setEnabled(!installing);
+        cancelPackButton.setVisibility(installing ? android.view.View.VISIBLE : android.view.View.GONE);
+        cancelPackButton.setEnabled(installing);
+        packProgressBar.setVisibility(installing ? android.view.View.VISIBLE : android.view.View.GONE);
+        packProgressBar.setIndeterminate(installing);
+        if (!installing) packProgressBar.setProgress(0);
+        updateLaunchControls();
     }
 
     private void initializeNex() {
@@ -394,7 +475,7 @@ public final class MainActivity extends Activity {
                 new File(rootfsPath.getText().toString()).isDirectory() &&
                 isExecutableFile(box64Path.getText().toString()) &&
                 isExecutableFile(winePath.getText().toString());
-        launchButton.setEnabled(runtimeReady && processHandle == 0L);
+        launchButton.setEnabled(runtimeReady && processHandle == 0L && !runtimePackInProgress);
         pollButton.setEnabled(processHandle != 0L);
         stopButton.setEnabled(processHandle != 0L);
     }
@@ -450,6 +531,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        runtimePackCancelRequested = true;
         releaseProcessHandle();
         runtimePackExecutor.shutdownNow();
         if (runtimeHandle != 0L) {
