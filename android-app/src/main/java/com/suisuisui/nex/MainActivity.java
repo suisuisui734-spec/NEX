@@ -512,7 +512,7 @@ public final class MainActivity extends Activity {
                         .putString("exe", exe).putString("root", root)
                         .putString("name", selectedGameName)
                         .putString("tree", treeUri.toString()).apply();
-                gameLibraryStatus.setText(selectedGameName + "\\n" + new File(exe).getParent());
+                gameLibraryStatus.setText(selectedGameName + "\n" + new File(exe).getParent());
                 playLibraryGameButton.setEnabled(true);
             });
         });
@@ -551,7 +551,7 @@ public final class MainActivity extends Activity {
             selectedGameExe = exe;
             selectedGameRoot = root;
             selectedGameName = name;
-            gameLibraryStatus.setText(name + "\\n" + new File(exe).getParent());
+            gameLibraryStatus.setText(name + "\n" + new File(exe).getParent());
             playLibraryGameButton.setEnabled(true);
         }
     }
