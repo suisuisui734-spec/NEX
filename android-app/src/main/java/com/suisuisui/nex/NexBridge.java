@@ -38,7 +38,7 @@ public final class NexBridge {
             String wineGuestPath, String prefixPath, String windowsExecutable,
             String workingDirectory, String xServerDirectoryPath, String logFilePath,
             String[] gameArguments, String[] environmentNames, String[] environmentValues,
-            int prefixArchitecture);
+            String[] driveHostPaths, String[] driveLetters, int prefixArchitecture);
     private static native int nativePollProcess(long handle, int[] result);
     private static native int nativeWaitProcess(long handle, long timeoutMs, int[] result);
     private static native boolean nativeTerminateProcess(long handle);
@@ -183,10 +183,23 @@ public final class NexBridge {
             String workingDirectory, String xServerDirectoryPath, String logFilePath,
             String[] gameArguments, String[] environmentNames,
             String[] environmentValues, int prefixArchitecture) {
+        return launchProot(prootPath, rootfsPath, box64GuestPath, wineGuestPath,
+                prefixPath, windowsExecutable, workingDirectory, xServerDirectoryPath,
+                logFilePath, gameArguments, environmentNames, environmentValues,
+                new String[0], new String[0], prefixArchitecture);
+    }
+
+    public static ProotLaunchResult launchProot(
+            String prootPath, String rootfsPath, String box64GuestPath,
+            String wineGuestPath, String prefixPath, String windowsExecutable,
+            String workingDirectory, String xServerDirectoryPath, String logFilePath,
+            String[] gameArguments, String[] environmentNames, String[] environmentValues,
+            String[] driveHostPaths, String[] driveLetters, int prefixArchitecture) {
         long[] values = nativeLaunchProot(
                 prootPath, rootfsPath, box64GuestPath, wineGuestPath, prefixPath,
                 windowsExecutable, workingDirectory, xServerDirectoryPath, logFilePath,
-                gameArguments, environmentNames, environmentValues, prefixArchitecture);
+                gameArguments, environmentNames, environmentValues,
+                driveHostPaths, driveLetters, prefixArchitecture);
         if (values == null || values.length < 3) {
             return new ProotLaunchResult(0L, 9, 0);
         }
