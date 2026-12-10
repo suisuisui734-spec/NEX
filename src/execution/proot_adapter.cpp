@@ -271,7 +271,6 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
     }
 
     plan.proot_path = config.proot_path;
-    plan.host_working_directory = game_directory;
     plan.arguments = {
         "-0",
         "--kill-on-exit",
@@ -375,14 +374,13 @@ ProotLaunchResult launch_proot(const ProotLaunchConfig& config) {
             (void)dup2(log_fd, STDOUT_FILENO);
             (void)dup2(log_fd, STDERR_FILENO);
             close(log_fd);
-            static constexpr char marker[] = "\n[NEX] PRoot process started.\n";
+            static constexpr char marker[] = "\n[NEX] PRoot process started; guest cwd will be set by PRoot to /mnt/nex-game.\n";
             (void)write(STDERR_FILENO, marker, sizeof(marker) - 1U);
         }
-        if (chdir(plan.host_working_directory.c_str()) != 0) {
-            static constexpr char message[] = "[NEX] chdir to guest working directory failed.\n";
-            (void)write(STDERR_FILENO, message, sizeof(message) - 1U);
-            _exit(126);
-        }
+        // The game directory is bind-mounted at /mnt/nex-game and PRoot's -w
+        // option changes directory inside the guest. The Android host process
+        // must not chdir into external storage before execve: Android scoped
+        // storage can allow file access while denying use as the process cwd.
         execve(plan.proot_path.c_str(), argv.data(), envp.data());
         static constexpr char message[] = "[NEX] execve of PRoot failed.\n";
         (void)write(STDERR_FILENO, message, sizeof(message) - 1U);

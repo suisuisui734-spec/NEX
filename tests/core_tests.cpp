@@ -358,6 +358,8 @@ int main() {
                 std::istreambuf_iterator<char>());
         require(log_contents.find("[NEX] PRoot process started") != std::string::npos,
                 "PRoot launch captures child diagnostics to the requested log file");
+        require(log_contents.find("chdir to guest working directory failed") == std::string::npos,
+                "PRoot launch does not require host chdir into the guest bind directory");
     }
 
     const char* proot_c_game_args[] = {"--c-api"};

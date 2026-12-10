@@ -39,7 +39,6 @@ struct ProotLaunchConfig {
 struct ProotLaunchPlan {
     ProotLaunchError error{ProotLaunchError::None};
     std::string proot_path;
-    std::string host_working_directory;
     std::vector<std::string> arguments;
     std::vector<ProcessEnvironmentVariable> environment_overrides;
 
