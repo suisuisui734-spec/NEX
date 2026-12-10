@@ -46,12 +46,38 @@ public final class MainActivity extends Activity {
         final String name;
         final String executable;
         final String root;
+        final String box64Preset;
+        final String resolution;
+        final String arguments;
+        final String environment;
 
         GameEntry(String name, String executable, String root) {
+            this(name, executable, root, "INHERIT", "INHERIT", "", "");
+        }
+
+        GameEntry(String name, String executable, String root, String box64Preset,
+                  String resolution, String arguments, String environment) {
             this.name = name;
             this.executable = executable;
             this.root = root;
+            this.box64Preset = isValidGameBox64Preset(box64Preset)
+                    ? box64Preset : "INHERIT";
+            this.resolution = isValidGameResolution(resolution)
+                    ? resolution : "INHERIT";
+            this.arguments = arguments == null ? "" : arguments;
+            this.environment = environment == null ? "" : environment;
         }
+    }
+
+    private static boolean isValidGameBox64Preset(String value) {
+        return "INHERIT".equals(value) || "STABILITY".equals(value) ||
+                "BALANCED".equals(value) || "PERFORMANCE".equals(value);
+    }
+
+    private static boolean isValidGameResolution(String value) {
+        return "INHERIT".equals(value) || "AUTO".equals(value) ||
+                "1280x720".equals(value) || "1024x768".equals(value) ||
+                "960x540".equals(value);
     }
 
     private static final int REQUEST_RUNTIME_PACK = 4102;
@@ -879,6 +905,10 @@ public final class MainActivity extends Activity {
                 item.put("name", game.name);
                 item.put("executable", game.executable);
                 item.put("root", game.root);
+                item.put("box64_preset", game.box64Preset);
+                item.put("resolution", game.resolution);
+                item.put("arguments", game.arguments);
+                item.put("environment", game.environment);
                 values.put(item);
             } catch (org.json.JSONException ignored) {
                 // Keep other valid library entries if one record cannot be serialized.
@@ -901,7 +931,12 @@ public final class MainActivity extends Activity {
                     String name = item.optString("name", "");
                     if (!exe.isEmpty() && new File(exe).isFile() &&
                             !root.isEmpty() && new File(root).isDirectory()) {
-                        gameEntries.add(new GameEntry(name, exe, root));
+                        gameEntries.add(new GameEntry(
+                                name, exe, root,
+                                item.optString("box64_preset", "INHERIT"),
+                                item.optString("resolution", "INHERIT"),
+                                item.optString("arguments", ""),
+                                item.optString("environment", "")));
                     }
                 }
             } catch (org.json.JSONException ignored) {
@@ -947,21 +982,27 @@ public final class MainActivity extends Activity {
             row.addView(details, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            Button desktop = button("Desktop", false);
-            LinearLayout.LayoutParams desktopParams = new LinearLayout.LayoutParams(dp(82), dp(42));
-            desktopParams.leftMargin = dp(5);
+            Button settings = button("SET", false);
+            LinearLayout.LayoutParams settingsParams = new LinearLayout.LayoutParams(dp(48), dp(42));
+            settingsParams.leftMargin = dp(4);
+            row.addView(settings, settingsParams);
+            settings.setOnClickListener(view -> showGameSettingsDialog(game));
+
+            Button desktop = button("Desk", false);
+            LinearLayout.LayoutParams desktopParams = new LinearLayout.LayoutParams(dp(58), dp(42));
+            desktopParams.leftMargin = dp(4);
             row.addView(desktop, desktopParams);
             desktop.setOnClickListener(view -> launchLibraryGame(game, false));
 
             Button play = button("PLAY", true);
-            LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(dp(70), dp(42));
-            playParams.leftMargin = dp(5);
+            LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(dp(58), dp(42));
+            playParams.leftMargin = dp(4);
             row.addView(play, playParams);
             play.setOnClickListener(view -> launchLibraryGame(game, true));
 
             Button remove = button("×", false);
-            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(dp(42), dp(42));
-            removeParams.leftMargin = dp(5);
+            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(dp(38), dp(42));
+            removeParams.leftMargin = dp(4);
             row.addView(remove, removeParams);
             remove.setOnClickListener(view -> removeGameEntry(index));
 
@@ -969,6 +1010,199 @@ public final class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rowParams.bottomMargin = dp(8);
             gameListContainer.addView(row, rowParams);
+        }
+    }
+
+    private void showGameSettingsDialog(GameEntry game) {
+        String[] box64Labels = {
+                "Ikuti Container", "Stability · 2 core",
+                "Balanced · 4 core", "Performance · 6 core"
+        };
+        String[] box64Values = {"INHERIT", "STABILITY", "BALANCED", "PERFORMANCE"};
+        String[] resolutionLabels = {
+                "Ikuti Container", "Auto", "1280 × 720", "1024 × 768", "960 × 540"
+        };
+        String[] resolutionValues = {
+                "INHERIT", "AUTO", "1280x720", "1024x768", "960x540"
+        };
+
+        LinearLayout form = verticalLayout();
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        form.addView(text("Box64 untuk game ini", 13, COLOR_TEXT, true));
+        addGap(form, 4);
+        Spinner box64 = new Spinner(this);
+        ArrayAdapter<String> box64Adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, box64Labels);
+        box64Adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        box64.setAdapter(box64Adapter);
+        box64.setSelection(indexOf(box64Values, game.box64Preset));
+        form.addView(box64);
+        addGap(form, 12);
+
+        form.addView(text("Resolusi desktop", 13, COLOR_TEXT, true));
+        addGap(form, 4);
+        Spinner resolution = new Spinner(this);
+        ArrayAdapter<String> resolutionAdapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, resolutionLabels);
+        resolutionAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        resolution.setAdapter(resolutionAdapter);
+        resolution.setSelection(indexOf(resolutionValues, game.resolution));
+        form.addView(resolution);
+        addGap(form, 12);
+
+        form.addView(text("Argumen game · satu argumen per baris", 13, COLOR_TEXT, true));
+        EditText arguments = new EditText(this);
+        arguments.setText(game.arguments);
+        arguments.setHint("Kosong = ikuti argumen umum");
+        arguments.setTextColor(COLOR_TEXT);
+        arguments.setHintTextColor(COLOR_MUTED);
+        arguments.setSingleLine(false);
+        arguments.setMinLines(2);
+        arguments.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        arguments.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        form.addView(arguments, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        addGap(form, 12);
+
+        form.addView(text("Environment khusus · KEY=VALUE per baris", 13, COLOR_TEXT, true));
+        EditText environment = new EditText(this);
+        environment.setText(game.environment);
+        environment.setHint("Contoh: DXVK_ASYNC=1\nKosong = ikuti environment umum");
+        environment.setTextColor(COLOR_TEXT);
+        environment.setHintTextColor(COLOR_MUTED);
+        environment.setSingleLine(false);
+        environment.setMinLines(3);
+        environment.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        environment.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE |
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        form.addView(environment, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        ScrollView scroller = new ScrollView(this);
+        scroller.setFillViewport(true);
+        scroller.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Pengaturan Game · " + game.name)
+                .setView(scroller)
+                .setPositiveButton("Simpan", null)
+                .setNeutralButton("Reset ke Container", null)
+                .setNegativeButton("Batal", null)
+                .create();
+        dialog.setOnShowListener(ignored -> {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                String gameEnvironment = environment.getText().toString();
+                if (!isValidGameEnvironmentText(gameEnvironment)) {
+                    setExecutionStatus("Environment game tidak valid. Gunakan KEY=VALUE, tanpa key duplikat atau variabel sistem NEX.");
+                    return;
+                }
+                saveGameSettings(game, box64Values[box64.getSelectedItemPosition()],
+                        resolutionValues[resolution.getSelectedItemPosition()],
+                        arguments.getText().toString(), gameEnvironment);
+                dialog.dismiss();
+            });
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
+                saveGameSettings(game, "INHERIT", "INHERIT", "", "");
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
+    }
+
+    private int indexOf(String[] values, String selected) {
+        for (int index = 0; index < values.length; index++) {
+            if (values[index].equals(selected)) return index;
+        }
+        return 0;
+    }
+
+    private void saveGameSettings(GameEntry original, String box64Preset,
+                                  String resolution, String arguments, String environment) {
+        for (int index = 0; index < gameEntries.size(); index++) {
+            GameEntry current = gameEntries.get(index);
+            if (current == original || current.executable.equals(original.executable)) {
+                gameEntries.set(index, new GameEntry(
+                        current.name, current.executable, current.root,
+                        box64Preset, resolution, arguments, environment));
+                saveGameLibrary();
+                renderGameLibrary();
+                setExecutionStatus("Pengaturan " + current.name + " tersimpan dan hanya berlaku untuk shortcut game ini.");
+                return;
+            }
+        }
+        setExecutionStatus("Shortcut game tidak ditemukan; pengaturan tidak disimpan.");
+    }
+
+    private boolean isValidGameEnvironmentText(String source) {
+        HashSet<String> names = new HashSet<>();
+        for (String line : parseLines(source)) {
+            int separator = line.indexOf('=');
+            if (separator <= 0) return false;
+            String name = line.substring(0, separator).trim();
+            if (!name.matches("[A-Za-z_][A-Za-z0-9_]*") ||
+                    name.startsWith("LD_") ||
+                    name.equals("WINEPREFIX") || name.equals("WINEARCH") ||
+                    name.equals("WINEDEBUG") || name.equals("HOME") ||
+                    name.equals("TMPDIR") || name.equals("PROOT_TMP_DIR") ||
+                    name.equals("BOX64_NOBANNER") ||
+                    name.equals("BOX64_LD_LIBRARY_PATH") || name.equals("BOX64_PATH") ||
+                    name.equals("BOX64_RCFILE") || name.equals("DISPLAY") ||
+                    !names.add(name)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private String[][] parseEnvironmentForGame(GameEntry game) {
+        String[][] base = parseEnvironment();
+        if (base == null || game == null || game.environment.trim().isEmpty()) return base;
+        if (!isValidGameEnvironmentText(game.environment)) {
+            setExecutionStatus("Environment khusus " + game.name + " tidak valid.");
+            return null;
+        }
+        ArrayList<String> names = new ArrayList<>();
+        ArrayList<String> values = new ArrayList<>();
+        for (int index = 0; index < base[0].length; index++) {
+            names.add(base[0][index]);
+            values.add(base[1][index]);
+        }
+        for (String line : parseLines(game.environment)) {
+            int separator = line.indexOf('=');
+            String name = line.substring(0, separator).trim();
+            String value = line.substring(separator + 1);
+            int existing = names.indexOf(name);
+            if (existing >= 0) {
+                values.set(existing, value);
+            } else {
+                names.add(name);
+                values.add(value);
+            }
+        }
+        return new String[][] {names.toArray(new String[0]), values.toArray(new String[0])};
+    }
+
+    private int box64MaxCpuForGame(ContainerManager.Profile profile, GameEntry game) {
+        if (game == null || "INHERIT".equals(game.box64Preset)) return profile.box64MaxCpu();
+        switch (game.box64Preset) {
+            case "STABILITY": return 2;
+            case "PERFORMANCE": return 6;
+            case "BALANCED":
+            default: return 4;
+        }
+    }
+
+    private int[] displaySizeForGame(ContainerManager.Profile profile, GameEntry game) {
+        if (game == null || "INHERIT".equals(game.resolution)) {
+            return new int[] {profile.width, profile.height};
+        }
+        switch (game.resolution) {
+            case "AUTO": return new int[] {0, 0};
+            case "1280x720": return new int[] {1280, 720};
+            case "1024x768": return new int[] {1024, 768};
+            case "960x540": return new int[] {960, 540};
+            default: return new int[] {profile.width, profile.height};
         }
     }
 
@@ -988,7 +1222,7 @@ public final class MainActivity extends Activity {
         gamePath.setText(startGame ? game.executable : "");
         workingDirectory.setText(game.root);
         setExecutionStatus(startGame ? "Menyiapkan game..." : "Membuka desktop pada folder game...");
-        launchSession(startGame);
+        launchSession(startGame, game);
     }
 
     private void launchDesktop() {
@@ -1244,9 +1478,11 @@ public final class MainActivity extends Activity {
     }
 
     private String[] parseLines(EditText field) {
-        String value = field.getText().toString();
-        if (value.trim().isEmpty()) return new String[0];
+        return parseLines(field.getText().toString());
+    }
 
+    private String[] parseLines(String value) {
+        if (value == null || value.trim().isEmpty()) return new String[0];
         String[] lines = value.split("\\r?\\n");
         ArrayList<String> values = new ArrayList<>();
         for (String line : lines) {
@@ -1284,13 +1520,18 @@ public final class MainActivity extends Activity {
     }
 
     private void launchSession(boolean startGame) {
+        launchSession(startGame, null);
+    }
+
+    private void launchSession(boolean startGame, GameEntry game) {
         if (runtimePackInProgress) {
             setExecutionStatus("Pemasangan Runtime Pack masih berlangsung.");
             return;
         }
         String prefix = prefixPath.getText().toString().trim();
-        String executable = gamePath.getText().toString().trim();
-        String workdir = workingDirectory.getText().toString().trim();
+        String executable = game != null && startGame
+                ? game.executable : gamePath.getText().toString().trim();
+        String workdir = game != null ? game.root : workingDirectory.getText().toString().trim();
         if (!isRuntimeInstalled()) {
             setExecutionStatus("Runtime Pack belum lengkap.");
             return;
@@ -1317,7 +1558,7 @@ public final class MainActivity extends Activity {
             setExecutionStatus("Path Box64/Wine tidak cocok dengan Runtime Pack.");
             return;
         }
-        String[][] environment = parseEnvironment();
+        String[][] environment = parseEnvironmentForGame(game);
         if (environment == null) return;
 
         ContainerManager.Profile activeProfile = containerManager.getActive();
@@ -1334,7 +1575,8 @@ public final class MainActivity extends Activity {
             driveLetters[index] = mapping.letter;
         }
         Intent intent = new Intent(this, NexDesktopActivity.class);
-        intent.putExtra(NexDesktopActivity.EXTRA_BOX64_MAXCPU, activeProfile.box64MaxCpu());
+        intent.putExtra(NexDesktopActivity.EXTRA_BOX64_MAXCPU,
+                box64MaxCpuForGame(activeProfile, game));
         intent.putExtra(NexDesktopActivity.EXTRA_PROOT, prootPath.getText().toString().trim());
         intent.putExtra(NexDesktopActivity.EXTRA_ROOTFS, rootfsPath.getText().toString().trim());
         intent.putExtra(NexDesktopActivity.EXTRA_BOX64, box64Guest);
@@ -1342,11 +1584,13 @@ public final class MainActivity extends Activity {
         intent.putExtra(NexDesktopActivity.EXTRA_PREFIX, prefix);
         intent.putExtra(NexDesktopActivity.EXTRA_EXECUTABLE, executable);
         intent.putExtra(NexDesktopActivity.EXTRA_START_GAME, startGame);
-        int[] displaySize = selectedDisplaySize();
+        int[] displaySize = displaySizeForGame(activeProfile, game);
         intent.putExtra(NexDesktopActivity.EXTRA_DISPLAY_WIDTH, displaySize[0]);
         intent.putExtra(NexDesktopActivity.EXTRA_DISPLAY_HEIGHT, displaySize[1]);
         intent.putExtra(NexDesktopActivity.EXTRA_WORKDIR, workdir);
-        intent.putExtra(NexDesktopActivity.EXTRA_ARGUMENTS, parseLines(gameArguments));
+        String[] selectedArguments = game != null && !game.arguments.trim().isEmpty()
+                ? parseLines(game.arguments) : parseLines(gameArguments);
+        intent.putExtra(NexDesktopActivity.EXTRA_ARGUMENTS, selectedArguments);
         intent.putExtra(NexDesktopActivity.EXTRA_ENV_NAMES, environment[0]);
         intent.putExtra(NexDesktopActivity.EXTRA_ENV_VALUES, environment[1]);
         intent.putExtra(NexDesktopActivity.EXTRA_DRIVE_HOST_PATHS, driveHostPaths);
