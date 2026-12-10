@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_GAME_FOLDER = 4104;
     private static final int REQUEST_STORAGE_PERMISSION = 4105;
     private static final String PREFS_RUNTIME = "nex_runtime_pack";
+    private static final String PREFS_SETTINGS = "nex_user_settings";
 
     private static final int COLOR_BACKGROUND = Color.rgb(10, 15, 21);
     private static final int COLOR_CARD = Color.rgb(20, 28, 38);
@@ -84,6 +85,7 @@ public final class MainActivity extends Activity {
     private EditText gameArguments;
     private EditText environmentOverrides;
     private Spinner prefixArchitecture;
+    private Spinner displayResolution;
 
     private Uri selectedRuntimePackUri;
     private String selectedRuntimePackName = "";
@@ -91,6 +93,7 @@ public final class MainActivity extends Activity {
     private TextView gameLibraryStatus;
     private TextView launchStatusView;
     private Button addGameButton;
+    private Button desktopButton;
     private LinearLayout gameListContainer;
     private final ArrayList<GameEntry> gameEntries = new ArrayList<>();
     private TextView packFileView;
@@ -289,7 +292,10 @@ public final class MainActivity extends Activity {
         addGap(libraryCard, 10);
         gameListContainer = verticalLayout();
         libraryCard.addView(gameListContainer);
-        launchStatusView = text("Status: siap menjalankan game.", 12, COLOR_MUTED, false);
+        desktopButton = addFullButton(libraryCard, "Buka Desktop", false);
+        desktopButton.setOnClickListener(view -> launchDesktop());
+        addGap(libraryCard, 8);
+        launchStatusView = text("Status: siap.", 12, COLOR_MUTED, false);
         LinearLayout.LayoutParams launchStatusParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         launchStatusParams.topMargin = dp(4);
@@ -299,32 +305,31 @@ public final class MainActivity extends Activity {
         addGameButton.setOnClickListener(view -> chooseGameFolder());
         restoreGameLibrary();
 
-        advancedToggle = button("Pengaturan lanjutan  +", false);
-        LinearLayout.LayoutParams advancedToggleParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        advancedToggleParams.bottomMargin = dp(8);
-        content.addView(advancedToggle, advancedToggleParams);
+        prefixPath = hiddenPathField();
+        gamePath = hiddenPathField();
+        workingDirectory = hiddenPathField();
 
-        advancedContainer = verticalLayout();
-        advancedContainer.setVisibility(View.GONE);
-        content.addView(advancedContainer);
+        LinearLayout settingsCard = card(content);
+        settingsCard.addView(text("PENGATURAN", 11, COLOR_ACCENT, true));
+        addGap(settingsCard, 5);
+        settingsCard.addView(text("Tampilan & eksekusi", 20, COLOR_TEXT, true));
 
-        LinearLayout executionCard = card(advancedContainer);
-        executionCard.addView(text("KONFIGURASI PELUNCURAN", 11, COLOR_ACCENT, true));
-        addFieldLabel(executionCard, "Wine prefix yang sudah ada");
-        prefixPath = addPathField(executionCard, "/path/ke/prefix");
-        addFieldLabel(executionCard, "File game Windows (.exe)");
-        gamePath = addPathField(executionCard, "/path/ke/game.exe");
-        addFieldLabel(executionCard, "Folder kerja game");
-        workingDirectory = addPathField(executionCard, "/path/ke/folder-game");
-        addFieldLabel(executionCard, "Arsitektur prefix");
+        addFieldLabel(settingsCard, "Resolusi desktop");
+        displayResolution = new Spinner(this);
+        displayResolution.setAdapter(new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item,
+                new String[] {"Otomatis mengikuti layar", "1280 × 720",
+                        "1024 × 768", "960 × 540"}));
+        settingsCard.addView(displayResolution);
+
+        addFieldLabel(settingsCard, "Arsitektur Wine prefix");
         prefixArchitecture = new Spinner(this);
         prefixArchitecture.setAdapter(new ArrayAdapter<>(
                 this, android.R.layout.simple_spinner_dropdown_item,
                 new String[] {"Win32", "Win64"}));
-        prefixArchitecture.setSelection(1);
-        executionCard.addView(prefixArchitecture);
-        addFieldLabel(executionCard, "Argumen game (satu per baris)");
+        settingsCard.addView(prefixArchitecture);
+
+        addFieldLabel(settingsCard, "Argumen game (satu per baris)");
         gameArguments = new EditText(this);
         gameArguments.setTextSize(14);
         gameArguments.setTextColor(COLOR_TEXT);
@@ -332,8 +337,11 @@ public final class MainActivity extends Activity {
         gameArguments.setMinLines(2);
         gameArguments.setMaxLines(4);
         gameArguments.setHint("-windowed");
-        executionCard.addView(gameArguments);
-        addFieldLabel(executionCard, "Environment tambahan (KEY=VALUE)");
+        gameArguments.setBackgroundTintList(
+                android.content.res.ColorStateList.valueOf(COLOR_ACCENT));
+        settingsCard.addView(gameArguments);
+
+        addFieldLabel(settingsCard, "Environment tambahan (KEY=VALUE)");
         environmentOverrides = new EditText(this);
         environmentOverrides.setTextSize(14);
         environmentOverrides.setTextColor(COLOR_TEXT);
@@ -341,35 +349,17 @@ public final class MainActivity extends Activity {
         environmentOverrides.setMinLines(2);
         environmentOverrides.setMaxLines(4);
         environmentOverrides.setHint("DXVK_ASYNC=1");
-        executionCard.addView(environmentOverrides);
-        addGap(executionCard, 12);
+        environmentOverrides.setBackgroundTintList(
+                android.content.res.ColorStateList.valueOf(COLOR_ACCENT));
+        settingsCard.addView(environmentOverrides);
 
-        launchButton = addFullButton(executionCard, "Jalankan melalui PRoot", true);
-        pollButton = addFullButton(executionCard, "Periksa proses", false);
-        stopButton = addFullButton(executionCard, "Hentikan proses", false);
-        pollButton.setVisibility(View.GONE);
-        stopButton.setVisibility(View.GONE);
-        pollButton.setEnabled(false);
-        stopButton.setEnabled(false);
+        addGap(settingsCard, 10);
+        statusView = text("NEX siap.", 12, COLOR_MUTED, false);
+        settingsCard.addView(statusView);
 
-        statusView = text("Memulai NEX...", 12, COLOR_MUTED, false);
-        LinearLayout.LayoutParams runtimeStatusParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        runtimeStatusParams.topMargin = dp(12);
-        executionCard.addView(statusView, runtimeStatusParams);
-
-        advancedToggle.setOnClickListener(view -> {
-            boolean show = advancedContainer.getVisibility() != View.VISIBLE;
-            advancedContainer.setVisibility(show ? View.VISIBLE : View.GONE);
-            advancedToggle.setText(show ? "Tutup pengaturan lanjutan  −" :
-                    "Pengaturan lanjutan  +");
-        });
-
-        launchButton.setOnClickListener(view -> launchGame());
-        pollButton.setOnClickListener(view -> checkProcess());
-        stopButton.setOnClickListener(view -> stopProcess());
-
+        restoreUserSettings();
         updateLaunchControls();
+        initializeNex();        updateLaunchControls();
         initializeNex();
     }
 
@@ -550,7 +540,9 @@ public final class MainActivity extends Activity {
     private String createGamePrefixPath(String gameName) {
         String safe = gameName == null ? "game" :
                 gameName.replaceAll("[^A-Za-z0-9._-]", "_");
-        File prefix = new File(getFilesDir(), "prefixes/" + safe);
+        String architecture = prefixArchitecture != null &&
+                prefixArchitecture.getSelectedItemPosition() == 0 ? "win32" : "win64";
+        File prefix = new File(getFilesDir(), "prefixes/" + safe + "-" + architecture);
         if (!prefix.exists() && !prefix.mkdirs()) return "";
         return prefix.isDirectory() ? prefix.getAbsolutePath() : "";
     }
@@ -650,11 +642,17 @@ public final class MainActivity extends Activity {
             row.addView(details, new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+            Button desktop = button("Desktop", false);
+            LinearLayout.LayoutParams desktopParams = new LinearLayout.LayoutParams(dp(82), dp(42));
+            desktopParams.leftMargin = dp(5);
+            row.addView(desktop, desktopParams);
+            desktop.setOnClickListener(view -> launchLibraryGame(game, false));
+
             Button play = button("PLAY", true);
-            LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(dp(74), dp(42));
-            playParams.leftMargin = dp(6);
+            LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(dp(70), dp(42));
+            playParams.leftMargin = dp(5);
             row.addView(play, playParams);
-            play.setOnClickListener(view -> launchLibraryGame(game));
+            play.setOnClickListener(view -> launchLibraryGame(game, true));
 
             Button remove = button("×", false);
             LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(dp(42), dp(42));
@@ -669,7 +667,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void launchLibraryGame(GameEntry game) {
+    private void launchLibraryGame(GameEntry game, boolean startGame) {
         if (!isRuntimeInstalled()) {
             setExecutionStatus("Runtime Pack belum siap. Pasang Runtime Pack terlebih dahulu.");
             return;
@@ -681,10 +679,27 @@ public final class MainActivity extends Activity {
             return;
         }
         prefixPath.setText(prefix);
-        gamePath.setText(game.executable);
+        gamePath.setText(startGame ? game.executable : "");
         workingDirectory.setText(game.root);
-        setExecutionStatus("Membuka desktop NEX...");
-        launchGame();
+        setExecutionStatus(startGame ? "Menyiapkan game..." : "Membuka desktop pada folder game...");
+        launchSession(startGame);
+    }
+
+    private void launchDesktop() {
+        if (!isRuntimeInstalled()) {
+            setExecutionStatus("Runtime Pack belum siap. Pasang Runtime Pack terlebih dahulu.");
+            return;
+        }
+        String prefix = createGamePrefixPath("NEX-Desktop");
+        if (prefix.isEmpty()) {
+            setExecutionStatus("Tidak bisa membuat Wine prefix desktop.");
+            return;
+        }
+        prefixPath.setText(prefix);
+        gamePath.setText("");
+        workingDirectory.setText(Environment.getExternalStorageDirectory().getAbsolutePath());
+        setExecutionStatus("Membuka desktop Windows...");
+        launchSession(false);
     }
 
     private void chooseRuntimePack() {
@@ -868,6 +883,36 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void restoreUserSettings() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE);
+        displayResolution.setSelection(Math.max(0, Math.min(3,
+                prefs.getInt("display_resolution", 0))));
+        prefixArchitecture.setSelection(Math.max(0, Math.min(1,
+                prefs.getInt("prefix_architecture", 1))));
+        gameArguments.setText(prefs.getString("game_arguments", ""));
+        environmentOverrides.setText(prefs.getString("environment_overrides", ""));
+    }
+
+    private void persistUserSettings() {
+        if (displayResolution == null || prefixArchitecture == null ||
+                gameArguments == null || environmentOverrides == null) return;
+        getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE).edit()
+                .putInt("display_resolution", displayResolution.getSelectedItemPosition())
+                .putInt("prefix_architecture", prefixArchitecture.getSelectedItemPosition())
+                .putString("game_arguments", gameArguments.getText().toString())
+                .putString("environment_overrides", environmentOverrides.getText().toString())
+                .apply();
+    }
+
+    private int[] selectedDisplaySize() {
+        switch (displayResolution.getSelectedItemPosition()) {
+            case 1: return new int[] {1280, 720};
+            case 2: return new int[] {1024, 768};
+            case 3: return new int[] {960, 540};
+            default: return new int[] {0, 0};
+        }
+    }
+
     private String[] parseLines(EditText field) {
         String value = field.getText().toString();
         if (value.trim().isEmpty()) return new String[0];
@@ -905,6 +950,10 @@ public final class MainActivity extends Activity {
     }
 
     private void launchGame() {
+        launchSession(true);
+    }
+
+    private void launchSession(boolean startGame) {
         if (runtimePackInProgress) {
             setExecutionStatus("Pemasangan Runtime Pack masih berlangsung.");
             return;
@@ -916,8 +965,11 @@ public final class MainActivity extends Activity {
             setExecutionStatus("Runtime Pack belum lengkap.");
             return;
         }
-        if (prefix.isEmpty() || executable.isEmpty() || workdir.isEmpty()) {
-            setExecutionStatus("Game atau folder kerja belum dipilih.");
+        if (prefix.isEmpty() || workdir.isEmpty() ||
+                (startGame && executable.isEmpty())) {
+            setExecutionStatus(startGame
+                    ? "File game atau folder kerja belum dipilih."
+                    : "Folder kerja desktop belum dipilih.");
             return;
         }
         File prefixDirectory = new File(prefix);
@@ -945,13 +997,20 @@ public final class MainActivity extends Activity {
         intent.putExtra(NexDesktopActivity.EXTRA_WINE, wineGuest);
         intent.putExtra(NexDesktopActivity.EXTRA_PREFIX, prefix);
         intent.putExtra(NexDesktopActivity.EXTRA_EXECUTABLE, executable);
+        intent.putExtra(NexDesktopActivity.EXTRA_START_GAME, startGame);
+        int[] displaySize = selectedDisplaySize();
+        intent.putExtra(NexDesktopActivity.EXTRA_DISPLAY_WIDTH, displaySize[0]);
+        intent.putExtra(NexDesktopActivity.EXTRA_DISPLAY_HEIGHT, displaySize[1]);
         intent.putExtra(NexDesktopActivity.EXTRA_WORKDIR, workdir);
         intent.putExtra(NexDesktopActivity.EXTRA_ARGUMENTS, parseLines(gameArguments));
         intent.putExtra(NexDesktopActivity.EXTRA_ENV_NAMES, environment[0]);
         intent.putExtra(NexDesktopActivity.EXTRA_ENV_VALUES, environment[1]);
         intent.putExtra(NexDesktopActivity.EXTRA_PREFIX_ARCH,
                 prefixArchitecture.getSelectedItemPosition());
-        setExecutionStatus("Desktop NEX dibuka. Game dimulai setelah X Server aktif.");
+        persistUserSettings();
+        setExecutionStatus(startGame
+                ? "Menyiapkan desktop dan game..."
+                : "Membuka desktop saja...");
         try {
             startActivity(intent);
         } catch (RuntimeException error) {
@@ -989,15 +1048,20 @@ public final class MainActivity extends Activity {
     }
 
     private void updateLaunchControls() {
-        if (launchButton == null || pollButton == null || stopButton == null) return;
         boolean runtimeReady = isExecutableFile(prootPath.getText().toString()) &&
                 new File(rootfsPath.getText().toString()).isDirectory() &&
                 isExecutableFile(box64Path.getText().toString()) &&
                 isExecutableFile(winePath.getText().toString());
-        launchButton.setEnabled(runtimeReady && processHandle == 0L &&
-                !runtimePackInProgress);
-        pollButton.setEnabled(processHandle != 0L);
-        stopButton.setEnabled(processHandle != 0L);
+        if (launchButton != null) {
+            launchButton.setEnabled(runtimeReady && processHandle == 0L &&
+                    !runtimePackInProgress);
+        }
+        if (desktopButton != null) {
+            desktopButton.setEnabled(runtimeReady && processHandle == 0L &&
+                    !runtimePackInProgress);
+        }
+        if (pollButton != null) pollButton.setEnabled(processHandle != 0L);
+        if (stopButton != null) stopButton.setEnabled(processHandle != 0L);
     }
 
     private void checkProcess() {
@@ -1052,6 +1116,12 @@ public final class MainActivity extends Activity {
             processHandle = 0L;
         }
         updateLaunchControls();
+    }
+
+    @Override
+    protected void onPause() {
+        persistUserSettings();
+        super.onPause();
     }
 
     @Override
