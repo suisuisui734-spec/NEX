@@ -53,6 +53,114 @@ public final class RuntimePackManager {
 
     private RuntimePackManager() {}
 
+
+    /**
+     * Checks the complete on-disk layout required by the current NEX
+     * Android -> PRoot -> glibc -> Box64 -> Wine 11 runtime.
+     *
+     * @return null when the runtime layout is usable, otherwise a user-readable
+     *         reason explaining the first missing or inaccessible component.
+     */
+    public static String validateInstalledRuntime(
+            File proot, File rootfs, File box64, File wine) {
+        if (!isUsableExecutable(proot)) {
+            return "Executable PRoot hilang atau tidak bisa dieksekusi.";
+        }
+        if (rootfs == null || !rootfs.isDirectory() || !rootfs.canRead()) {
+            return "Direktori Linux/glibc rootfs hilang atau tidak bisa dibaca.";
+        }
+
+        final File canonicalRoot;
+        final File canonicalBox64;
+        final File canonicalWine;
+        try {
+            canonicalRoot = rootfs.getCanonicalFile();
+            canonicalBox64 = box64 == null ? null : box64.getCanonicalFile();
+            canonicalWine = wine == null ? null : wine.getCanonicalFile();
+        } catch (IOException error) {
+            return "Path runtime tidak dapat diresolusikan: " + error.getMessage();
+        }
+        String rootPrefix = canonicalRoot.getPath() + File.separator;
+        if (canonicalBox64 == null ||
+                !canonicalBox64.getPath().startsWith(rootPrefix) ||
+                !isUsableExecutable(canonicalBox64)) {
+            return "Box64 harus berupa executable yang valid di dalam Linux rootfs.";
+        }
+        if (canonicalWine == null ||
+                !canonicalWine.getPath().startsWith(rootPrefix) ||
+                !isUsableExecutable(canonicalWine)) {
+            return "Wine harus berupa executable x86_64 yang valid di dalam Linux rootfs.";
+        }
+
+        if (!isUsableExecutable(new File(canonicalRoot, "lib/ld-linux-aarch64.so.1"))) {
+            return "Loader glibc ARM64 tidak ditemukan: /lib/ld-linux-aarch64.so.1.";
+        }
+        if (!isUsableExecutable(new File(canonicalRoot, "lib64/ld-linux-x86-64.so.2"))) {
+            return "Loader glibc x86_64 untuk Wine tidak ditemukan: /lib64/ld-linux-x86-64.so.2.";
+        }
+        if (!isUsableFile(new File(canonicalRoot, "etc/box64.box64rc"))) {
+            return "Konfigurasi Box64 /etc/box64.box64rc tidak ditemukan.";
+        }
+
+        File guestTmp = new File(canonicalRoot, "tmp");
+        if (!guestTmp.isDirectory() || !guestTmp.canRead() ||
+                !guestTmp.canWrite() || !guestTmp.canExecute()) {
+            return "Direktori rootfs /tmp harus dapat dibaca, ditulis, dan ditelusuri.";
+        }
+        for (String directory : new String[] {"dev", "proc", "sys", "mnt"}) {
+            if (!new File(canonicalRoot, directory).isDirectory()) {
+                return "Direktori guest /" + directory + " belum tersedia.";
+            }
+        }
+
+        File box64Libraries = new File(
+                canonicalRoot, "usr/lib/box64-x86_64-linux-gnu");
+        if (!hasReadableChildren(box64Libraries)) {
+            return "Library pendukung Box64 x86_64 tidak ditemukan atau kosong.";
+        }
+        File wineUnixLibraries = new File(
+                canonicalRoot, "opt/wine/lib/wine/x86_64-unix");
+        if (!hasReadableChildren(wineUnixLibraries)) {
+            return "Library Unix Wine x86_64 tidak ditemukan atau kosong.";
+        }
+
+        String[] requiredPeModules = {
+                "ntdll.dll", "kernel32.dll", "user32.dll",
+                "shell32.dll", "ucrtbase.dll", "start.exe"
+        };
+        for (String architecture : new String[] {"i386", "x86_64"}) {
+            File peDirectory = new File(
+                    canonicalRoot, "opt/wine/lib/wine/" + architecture + "-windows");
+            for (String module : requiredPeModules) {
+                if (!isUsableFile(new File(peDirectory, module))) {
+                    return "Modul Wine WoW64 " + architecture + "/" + module +
+                            " tidak ditemukan atau kosong.";
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isUsableExecutable(File file) {
+        return isUsableFile(file) && file.canExecute();
+    }
+
+    private static boolean isUsableFile(File file) {
+        return file != null && file.isFile() && file.canRead() && file.length() > 0L;
+    }
+
+    private static boolean hasReadableChildren(File directory) {
+        if (directory == null || !directory.isDirectory() || !directory.canRead()) {
+            return false;
+        }
+        File[] children = directory.listFiles();
+        if (children == null || children.length == 0) return false;
+        for (File child : children) {
+            if (child.isFile() && child.canRead() && child.length() > 0L) return true;
+        }
+        return false;
+    }
+
     public interface InstallProgressListener {
         void onProgress(String stage, long completedBytes, long totalBytes);
         boolean isCancelled();
@@ -320,6 +428,13 @@ public final class RuntimePackManager {
                     "Box64 must be an AArch64 Linux/glibc executable inside the rootfs.");
             requireElfMachine(wineFile, 62,
                     "Wine entrypoint must be an x86_64 guest ELF for Box64.");
+
+            String runtimeProblem = validateInstalledRuntime(
+                    prootFile, rootfsDirectory, box64File, wineFile);
+            if (runtimeProblem != null) {
+                throw new IOException("Runtime Pack layout validation failed: " +
+                        runtimeProblem);
+            }
 
             checkCancelled(progress);
             if (!staging.renameTo(target)) {
