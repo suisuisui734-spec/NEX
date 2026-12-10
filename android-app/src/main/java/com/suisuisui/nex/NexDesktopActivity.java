@@ -231,10 +231,25 @@ public final class NexDesktopActivity extends Activity {
         report.append("SDK: ").append(android.os.Build.VERSION.SDK_INT).append(System.lineSeparator());
         report.append("Device: ").append(android.os.Build.MANUFACTURER).append(' ')
                 .append(android.os.Build.MODEL).append(System.lineSeparator());
-        report.append("Error: ").append(error.getClass().getName()).append(": ")
-                .append(String.valueOf(error.getMessage())).append(System.lineSeparator());
-        for (StackTraceElement frame : error.getStackTrace()) {
-            report.append("  at ").append(frame.toString()).append(System.lineSeparator());
+        // Include nested causes: class initialization failures frequently surface
+        // as NoClassDefFoundError while the actionable UnsatisfiedLinkError is nested.
+        java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(
+                new java.util.IdentityHashMap<Throwable, Boolean>());
+        boolean firstCause = true;
+        for (Throwable cause = error; cause != null && seen.add(cause);
+             cause = cause.getCause()) {
+            if (firstCause) {
+                report.append("Error: ");
+                firstCause = false;
+            } else {
+                report.append("Caused by: ");
+            }
+            report.append(cause.getClass().getName()).append(": ")
+                    .append(String.valueOf(cause.getMessage()))
+                    .append(System.lineSeparator());
+            for (StackTraceElement frame : cause.getStackTrace()) {
+                report.append("  at ").append(frame.toString()).append(System.lineSeparator());
+            }
         }
         try {
             java.io.File log = new java.io.File(getFilesDir(), "nex-desktop-crash.txt");
