@@ -60,6 +60,7 @@ public final class NexDesktopActivity extends Activity {
     private XConnectorEpoll connector;
     private TextView statusView;
     private boolean leftButtonDown;
+    private int lastReportedWindowCount = -1;
 
     private final Runnable pollProcess = this::pollProcess;
 
@@ -351,7 +352,8 @@ public final class NexDesktopActivity extends Activity {
                 sessionEnvironmentNames, sessionEnvironmentValues, sessionArchitecture);
         if (shell.success()) {
             desktopShellHandle = shell.handle;
-            statusView.setText("Desktop Windows siap. Mode desktop saja.");
+            statusView.setText("Explorer berjalan · menunggu jendela X11...");
+            appendSessionLog("[NEX] Explorer process launched; waiting for mapped X11 windows.");
         } else {
             statusView.setText("Desktop Explorer gagal · kode " + shell.launchError +
                     " · errno " + shell.systemError);
@@ -468,6 +470,15 @@ public final class NexDesktopActivity extends Activity {
             NexBridge.ProcessStatus shell = NexBridge.pollProcess(desktopShellHandle);
             if (shell.running()) {
                 anyRunning = true;
+                int visibleWindows = xServerView != null
+                        ? xServerView.getRenderer().getRenderableWindowCount() : 0;
+                if (visibleWindows != lastReportedWindowCount) {
+                    lastReportedWindowCount = visibleWindows;
+                    appendSessionLog("[NEX] X11 renderable windows=" + visibleWindows);
+                }
+                statusView.setText(visibleWindows > 0
+                        ? "Desktop Windows aktif · " + visibleWindows + " jendela"
+                        : "Explorer berjalan · belum ada jendela yang dirender");
             } else if (shell.completed()) {
                 NexBridge.destroyProcess(desktopShellHandle);
                 desktopShellHandle = 0L;
