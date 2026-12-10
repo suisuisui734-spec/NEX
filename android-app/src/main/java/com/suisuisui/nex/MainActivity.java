@@ -326,7 +326,7 @@ public final class MainActivity extends Activity {
         prefixArchitecture = new Spinner(this);
         prefixArchitecture.setAdapter(new ArrayAdapter<>(
                 this, android.R.layout.simple_spinner_dropdown_item,
-                new String[] {"Win32", "Win64"}));
+                new String[] {"Win64 WoW64 — aplikasi 32-bit & 64-bit"}));
         settingsCard.addView(prefixArchitecture);
 
         addFieldLabel(settingsCard, "Argumen game (satu per baris)");
@@ -348,7 +348,7 @@ public final class MainActivity extends Activity {
         environmentOverrides.setHintTextColor(COLOR_MUTED);
         environmentOverrides.setMinLines(2);
         environmentOverrides.setMaxLines(4);
-        environmentOverrides.setHint("DXVK_ASYNC=1");
+        environmentOverrides.setHint("CUSTOM_VARIABLE=value");
         environmentOverrides.setBackgroundTintList(
                 android.content.res.ColorStateList.valueOf(COLOR_ACCENT));
         settingsCard.addView(environmentOverrides);
@@ -539,9 +539,7 @@ public final class MainActivity extends Activity {
     private String createGamePrefixPath(String gameName) {
         String safe = gameName == null ? "game" :
                 gameName.replaceAll("[^A-Za-z0-9._-]", "_");
-        String architecture = prefixArchitecture != null &&
-                prefixArchitecture.getSelectedItemPosition() == 0 ? "win32" : "win64";
-        File prefix = new File(getFilesDir(), "prefixes/" + safe + "-" + architecture);
+        File prefix = new File(getFilesDir(), "prefixes/" + safe + "-win64");
         if (!prefix.exists() && !prefix.mkdirs()) return "";
         return prefix.isDirectory() ? prefix.getAbsolutePath() : "";
     }
@@ -886,18 +884,15 @@ public final class MainActivity extends Activity {
         SharedPreferences prefs = getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE);
         displayResolution.setSelection(Math.max(0, Math.min(3,
                 prefs.getInt("display_resolution", 0))));
-        prefixArchitecture.setSelection(Math.max(0, Math.min(1,
-                prefs.getInt("prefix_architecture", 1))));
         gameArguments.setText(prefs.getString("game_arguments", ""));
         environmentOverrides.setText(prefs.getString("environment_overrides", ""));
     }
 
     private void persistUserSettings() {
-        if (displayResolution == null || prefixArchitecture == null ||
+        if (displayResolution == null ||
                 gameArguments == null || environmentOverrides == null) return;
         getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE).edit()
                 .putInt("display_resolution", displayResolution.getSelectedItemPosition())
-                .putInt("prefix_architecture", prefixArchitecture.getSelectedItemPosition())
                 .putString("game_arguments", gameArguments.getText().toString())
                 .putString("environment_overrides", environmentOverrides.getText().toString())
                 .apply();
@@ -1004,8 +999,7 @@ public final class MainActivity extends Activity {
         intent.putExtra(NexDesktopActivity.EXTRA_ARGUMENTS, parseLines(gameArguments));
         intent.putExtra(NexDesktopActivity.EXTRA_ENV_NAMES, environment[0]);
         intent.putExtra(NexDesktopActivity.EXTRA_ENV_VALUES, environment[1]);
-        intent.putExtra(NexDesktopActivity.EXTRA_PREFIX_ARCH,
-                prefixArchitecture.getSelectedItemPosition());
+        intent.putExtra(NexDesktopActivity.EXTRA_PREFIX_ARCH, 1);
         persistUserSettings();
         setExecutionStatus(startGame
                 ? "Menyiapkan desktop dan game..."
