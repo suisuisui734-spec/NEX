@@ -250,6 +250,17 @@ int main() {
 
     const auto proot_plan = nex::build_proot_launch_plan(proot_config);
     require(proot_plan.valid(), "valid PRoot launch plan is accepted");
+
+    proot_config.windows_executable = "wine:explorer.exe";
+    proot_config.game_arguments = {"/desktop=NEX,1280x720"};
+    const auto desktop_shell_plan = nex::build_proot_launch_plan(proot_config);
+    require(desktop_shell_plan.valid(),
+            "PRoot accepts a safe Wine built-in desktop executable");
+    require(desktop_shell_plan.arguments[19] == "explorer.exe" &&
+            desktop_shell_plan.arguments[20] == "/desktop=NEX,1280x720",
+            "PRoot invokes Wine built-in Explorer without a host-side EXE file");
+    proot_config.windows_executable = game_executable.string();
+    proot_config.game_arguments = {"argument with spaces", "--native-test"};
     require(proot_plan.arguments.size() >= 21U, "PRoot argv includes runtime and game arguments");
     require(proot_plan.arguments[0] == "-0" &&
             proot_plan.arguments[1] == "--kill-on-exit" &&

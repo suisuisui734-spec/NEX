@@ -54,6 +54,21 @@ bool is_unix_socket(const std::string& path) {
     return lstat(path.c_str(), &metadata) == 0 && S_ISSOCK(metadata.st_mode);
 }
 
+bool is_wine_builtin_executable(const std::string& value) {
+    constexpr std::string_view prefix = "wine:";
+    if (value.compare(0U, prefix.size(), prefix) != 0) return false;
+    const std::string_view name(value.data() + prefix.size(), value.size() - prefix.size());
+    if (name.empty() || name.find('/') != std::string_view::npos ||
+        name.find('\\\\') != std::string_view::npos ||
+        name.find(':') != std::string_view::npos || name == "." || name == "..") {
+        return false;
+    }
+    return std::all_of(name.begin(), name.end(), [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+    });
+}
+
 bool is_regular_file(const std::string& path) {
     struct stat metadata {};
     return stat(path.c_str(), &metadata) == 0 && S_ISREG(metadata.st_mode);
@@ -142,10 +157,11 @@ std::vector<std::string> merged_environment(
 ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
     ProotLaunchPlan plan{};
 
+    const bool wine_builtin = is_wine_builtin_executable(config.windows_executable);
     if (!absolute_host_path(config.proot_path) ||
         !absolute_host_path(config.rootfs_path) ||
         !absolute_host_path(config.prefix_path) ||
-        !absolute_host_path(config.windows_executable) ||
+        (!wine_builtin && !absolute_host_path(config.windows_executable)) ||
         !absolute_host_path(config.working_directory) ||
         (!config.x_server_directory_path.empty() &&
          !absolute_host_path(config.x_server_directory_path)) ||
@@ -179,7 +195,7 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
             return plan;
         }
     }
-    if (!is_regular_file(config.windows_executable)) {
+    if (!wine_builtin && !is_regular_file(config.windows_executable)) {
         plan.error = ProotLaunchError::GameExecutableNotFound;
         return plan;
     }
@@ -192,23 +208,27 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
     if (!canonical_path(config.rootfs_path, rootfs) ||
         !canonical_path(config.prefix_path, prefix) ||
         !canonical_path(config.working_directory, game_directory) ||
-        !canonical_path(config.windows_executable, game_executable) ||
+        (!wine_builtin && !canonical_path(config.windows_executable, game_executable)) ||
         (!config.x_server_directory_path.empty() &&
          !canonical_path(config.x_server_directory_path, x_server_directory))) {
         plan.error = ProotLaunchError::InvalidPath;
         return plan;
     }
 
-    const std::string game_directory_prefix =
-        game_directory == "/" ? "/" : game_directory + "/";
-    if (game_executable.size() < game_directory_prefix.size() ||
-        game_executable.compare(0U, game_directory_prefix.size(),
-                                game_directory_prefix) != 0) {
-        plan.error = ProotLaunchError::GameExecutableNotFound;
-        return plan;
+    std::string relative_executable;
+    if (wine_builtin) {
+        relative_executable = config.windows_executable.substr(5U);
+    } else {
+        const std::string game_directory_prefix =
+            game_directory == "/" ? "/" : game_directory + "/";
+        if (game_executable.size() < game_directory_prefix.size() ||
+            game_executable.compare(0U, game_directory_prefix.size(),
+                                    game_directory_prefix) != 0) {
+            plan.error = ProotLaunchError::GameExecutableNotFound;
+            return plan;
+        }
+        relative_executable = game_executable.substr(game_directory_prefix.size());
     }
-    const std::string relative_executable =
-        game_executable.substr(game_directory_prefix.size());
 
     if (rootfs.find(':') != std::string::npos ||
         prefix.find(':') != std::string::npos ||
@@ -256,7 +276,7 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         "-w", "/mnt/nex-game",
         config.box64_guest_path,
         config.wine_guest_path,
-        "/mnt/nex-game/" + relative_executable
+        wine_builtin ? relative_executable : "/mnt/nex-game/" + relative_executable
     };
     if (!x_server_directory.empty()) {
         const std::vector<std::string> mount_arguments{
