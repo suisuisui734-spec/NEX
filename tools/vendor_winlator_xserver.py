@@ -174,6 +174,174 @@ def main() -> None:
             text = text.replace("import com.winlator.R;", "import com.suisuisui.nex.R;")
         write(path, text)
 
+    # Add the X11 SHAPE 1.1 protocol extension and connect its regions to input/rendering.
+    shape_source = repo / "tools/patches/ShapeExtension.java"
+    if not shape_source.is_file():
+        fail("NEX ShapeExtension source is missing.")
+    shape_target = dst / "xserver/extensions/ShapeExtension.java"
+    shutil.copy2(shape_source, shape_target)
+
+    server = dst / "xserver/XServer.java"
+    text = server.read_text(encoding="utf-8")
+    import_anchor = "import com.winlator.xserver.extensions.XInputExtension;\\n"
+    if import_anchor not in text:
+        fail("XServer XInputExtension import anchor not found.")
+    if "import com.winlator.xserver.extensions.ShapeExtension;" not in text:
+        text = text.replace(import_anchor, import_anchor +
+                            "import com.winlator.xserver.extensions.ShapeExtension;\\n")
+    extension_anchor = "            new XInputExtension(this, opcode--)\\n"
+    if extension_anchor not in text:
+        fail("XServer extension registration anchor not found.")
+    if "new ShapeExtension(this, opcode--)" not in text:
+        text = text.replace(extension_anchor,
+                            "            new XInputExtension(this, opcode--),\\n"
+                            "            new ShapeExtension(this, opcode--)\\n")
+    write(server, text)
+
+    window_source = dst / "xserver/Window.java"
+    text = window_source.read_text(encoding="utf-8")
+    hit_test_anchor = ("return localPoint[0] >= 0 && localPoint[1] >= 0 && "
+                       "localPoint[0] <= width && localPoint[1] <= height;")
+    if hit_test_anchor not in text:
+        fail("Window.containsPoint hit-test anchor not found.")
+    text = text.replace(hit_test_anchor,
+                        "return com.winlator.xserver.extensions.ShapeExtension."
+                        "containsInput(this, localPoint[0], localPoint[1]);")
+    write(window_source, text)
+
+    renderable_window = """package com.winlator.renderer;
+
+import com.winlator.xserver.Window;
+import com.winlator.xserver.extensions.ShapeExtension;
+
+final class RenderableWindow {
+    final com.winlator.xserver.Drawable content;
+    short rootX;
+    short rootY;
+    final boolean transparent;
+    final FullscreenTransformation fullscreenTransformation;
+    final int[] clipRegion;
+
+    RenderableWindow(Window window, int rootX, int rootY, boolean transparent,
+                     FullscreenTransformation fullscreenTransformation) {
+        this.content = window.getContent();
+        this.rootX = (short)rootX;
+        this.rootY = (short)rootY;
+        this.transparent = transparent;
+        this.fullscreenTransformation = fullscreenTransformation;
+        this.clipRegion = ShapeExtension.getEffectiveClip(window);
+    }
+}
+"""
+    write(dst / "renderer/RenderableWindow.java", renderable_window)
+
+    renderer = dst / "renderer/GLRenderer.java"
+    text = renderer.read_text(encoding="utf-8")
+    old_constructor = "new RenderableWindow(window.getContent(), x, y, transparent, fullscreenTransformation)"
+    if old_constructor not in text:
+        fail("GLRenderer fullscreen RenderableWindow constructor anchor not found.")
+    text = text.replace(old_constructor,
+                        "new RenderableWindow(window, x, y, transparent, fullscreenTransformation)")
+    old_constructor = "new RenderableWindow(window.getContent(), x, y, transparent, null)"
+    if old_constructor not in text:
+        fail("GLRenderer normal RenderableWindow constructor anchor not found.")
+    text = text.replace(old_constructor,
+                        "new RenderableWindow(window, x, y, transparent, null)")
+
+    text = text.replace(
+        "    private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();",
+        "    private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();\\n"
+        "    private volatile int renderableWindowCount;"
+    )
+    render_loop = """                if (!window.content.isOffscreenStorage()) {
+                    renderWindowDrawable(window.content, window.rootX, window.rootY, window.transparent, window.fullscreenTransformation);
+                }"""
+    if render_loop not in text:
+        fail("GLRenderer render-window loop anchor not found.")
+    text = text.replace(render_loop,
+                        """                if (!window.content.isOffscreenStorage()) {
+                    renderWindowWithShape(window);
+                }""")
+
+    method_anchor = "    private void renderWindows() {\\n"
+    if method_anchor not in text:
+        fail("GLRenderer renderWindows method anchor not found.")
+    shape_method = """    private void renderWindowWithShape(RenderableWindow window) {
+        int[] clips = window.clipRegion;
+        if (clips == null || clips.length < 4) return;
+
+        boolean fullscreenWindow = window.fullscreenTransformation != null;
+        int drawX = fullscreenWindow ? window.fullscreenTransformation.x : window.rootX;
+        int drawY = fullscreenWindow ? window.fullscreenTransformation.y : window.rootY;
+        int drawWidth = fullscreenWindow ? window.fullscreenTransformation.width : window.content.width;
+        int drawHeight = fullscreenWindow ? window.fullscreenTransformation.height : window.content.height;
+        float windowScaleX = drawWidth / (float)Math.max(1, window.content.width);
+        float windowScaleY = drawHeight / (float)Math.max(1, window.content.height);
+
+        boolean fullRectangle = clips.length == 4 && clips[0] == 0 && clips[1] == 0 &&
+                clips[2] == window.content.width && clips[3] == window.content.height;
+        if (fullRectangle) {
+            renderWindowDrawable(window.content, window.rootX, window.rootY,
+                    window.transparent, window.fullscreenTransformation);
+            return;
+        }
+
+        float screenScaleX = fullscreen
+                ? surfaceWidth / (float)xServer.screenInfo.width
+                : viewTransformation.viewWidth / (float)xServer.screenInfo.width;
+        float screenScaleY = fullscreen
+                ? surfaceHeight / (float)xServer.screenInfo.height
+                : viewTransformation.viewHeight / (float)xServer.screenInfo.height;
+        int viewOffsetX = fullscreen ? 0 : viewTransformation.viewOffsetX;
+        int viewOffsetY = fullscreen ? 0 : viewTransformation.viewOffsetY;
+
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+        try {
+            for (int i = 0; i + 3 < clips.length; i += 4) {
+                int left = drawX + Math.round(clips[i] * windowScaleX);
+                int top = drawY + Math.round(clips[i + 1] * windowScaleY);
+                int width = Math.round(clips[i + 2] * windowScaleX);
+                int height = Math.round(clips[i + 3] * windowScaleY);
+                if (width <= 0 || height <= 0) continue;
+
+                int scissorLeft = viewOffsetX + Math.round(left * screenScaleX);
+                int scissorTop = viewOffsetY + Math.round(top * screenScaleY);
+                int scissorWidth = Math.max(1, Math.round(width * screenScaleX));
+                int scissorHeight = Math.max(1, Math.round(height * screenScaleY));
+                int scissorBottom = surfaceHeight - scissorTop - scissorHeight;
+
+                int clippedLeft = Math.max(0, scissorLeft);
+                int clippedBottom = Math.max(0, scissorBottom);
+                int clippedRight = Math.min(surfaceWidth, scissorLeft + scissorWidth);
+                int clippedTop = Math.min(surfaceHeight, scissorBottom + scissorHeight);
+                if (clippedRight <= clippedLeft || clippedTop <= clippedBottom) continue;
+
+                GLES20.glScissor(clippedLeft, clippedBottom,
+                        clippedRight - clippedLeft, clippedTop - clippedBottom);
+                renderWindowDrawable(window.content, window.rootX, window.rootY,
+                        window.transparent, window.fullscreenTransformation);
+            }
+        } finally {
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+        }
+    }
+
+"""
+    text = text.replace(method_anchor, shape_method + method_anchor)
+
+    scene_anchor = ("            collectRenderableWindows(xServer.windowManager.rootWindow, "
+                    "xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());")
+    if scene_anchor not in text:
+        fail("GLRenderer updateScene traversal anchor not found.")
+    text = text.replace(scene_anchor, scene_anchor + "\\n            renderableWindowCount = renderableWindows.size();")
+    getter_anchor = "    public void setCursorVisible(boolean cursorVisible) {\\n"
+    if getter_anchor not in text:
+        fail("GLRenderer cursor API anchor not found.")
+    text = text.replace(getter_anchor,
+                        "    public int getRenderableWindowCount() { return renderableWindowCount; }\\n\\n" +
+                        getter_anchor)
+    write(renderer, text)
+
     # The NEX Vulkan probe owns GPU identification; the display bridge needs only
     # the EGL context-sharing entry point from the upstream helper.
     write(dst / "core/GPUHelper.java", """package com.winlator.core;
