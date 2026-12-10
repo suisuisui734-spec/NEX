@@ -336,6 +336,58 @@ public final class NexDesktopActivity extends Activity {
         return bootstrapConfig;
     }
 
+    private File prefixInitializationMarker() throws java.io.IOException {
+        File prefix = new File(required(EXTRA_PREFIX)).getCanonicalFile();
+        if (!prefix.isDirectory()) {
+            throw new java.io.IOException("Wine prefix folder tidak ditemukan: " +
+                    prefix.getAbsolutePath());
+        }
+        return new File(prefix, ".nex-wine-initialized");
+    }
+
+    private boolean isWinePrefixInitialized() throws java.io.IOException {
+        File prefix = new File(required(EXTRA_PREFIX)).getCanonicalFile();
+        File marker = new File(prefix, ".nex-wine-initialized");
+        File systemRegistry = new File(prefix, "system.reg");
+        File userRegistry = new File(prefix, "user.reg");
+        File windowsDirectory = new File(prefix, "drive_c/windows");
+        return marker.isFile() && marker.length() > 0L &&
+                systemRegistry.isFile() && systemRegistry.length() > 0L &&
+                userRegistry.isFile() && userRegistry.length() > 0L &&
+                windowsDirectory.isDirectory();
+    }
+
+    private void markWinePrefixInitialized() {
+        File temporary = null;
+        try {
+            File marker = prefixInitializationMarker();
+            temporary = new File(marker.getParentFile(), marker.getName() + ".tmp");
+            byte[] contents = ("NEX Wine prefix initialized" +
+                    System.lineSeparator()).getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8);
+            try (java.io.FileOutputStream output =
+                         new java.io.FileOutputStream(temporary, false)) {
+                output.write(contents);
+                output.flush();
+                output.getFD().sync();
+            }
+            if (marker.exists() && !marker.delete()) {
+                throw new java.io.IOException("Tidak bisa mengganti marker prefix lama.");
+            }
+            if (!temporary.renameTo(marker)) {
+                throw new java.io.IOException("Tidak bisa menyimpan marker prefix.");
+            }
+            appendSessionLog("[NEX][WINE] Prefix initialization marker committed.");
+        } catch (java.io.IOException error) {
+            appendSessionLog("[NEX][WINE] Prefix initialized, but marker write failed: " +
+                    error.getMessage() + "; next launch will safely re-run initialization.");
+            if (temporary != null && temporary.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                temporary.delete();
+            }
+        }
+    }
+
     private void startDesktopSession() {
         try {
             sessionLogFile = new File(getFilesDir(), "nex-session.log");
@@ -383,6 +435,17 @@ public final class NexDesktopActivity extends Activity {
             sessionEnvironmentNames = safeNames;
             sessionEnvironmentValues = safeValues;
 
+            // A completed prefix is persistent across NEX sessions. Avoid repeating
+            // the prefix update on every launch.
+            if (isWinePrefixInitialized()) {
+                appendSessionLog("[NEX][WINE] Existing initialized prefix detected; " +
+                        "skipping wineboot and preserving the prefix.");
+                startExplorerAndGame();
+                return;
+            }
+
+            // The first run uses Wine's explicit --init operation. The bootstrap
+            // rcfile and four-core cap are confined to this one-time stage.
             // Prefix creation is a burst of Wine child processes. Use a conservative
             // CPU-count hint only for bootstrap; the selected game keeps the user's
             // normal BOX64_MAXCPU setting after wineboot completes.
@@ -394,7 +457,8 @@ public final class NexDesktopActivity extends Activity {
                     "BOX64_RCFILE", "/tmp/nex-box64-bootstrap.box64rc");
             appendSessionLog("[NEX][BOX64] Bootstrap rcfile=" +
                     bootstrapRcFile.getAbsolutePath() +
-                    "; [wine]/[wine64] BOX64_MAXCPU=4; system rcfile and game profile stay unchanged.");
+                    "; wineboot --init only; [wine]/[wine64] BOX64_MAXCPU=4; " +
+                    "system rcfile and game profile stay unchanged.");
             appendMemorySnapshot("before-wineboot");
 
             // A newly created prefix is only an empty directory. Initialize it to
@@ -405,7 +469,7 @@ public final class NexDesktopActivity extends Activity {
                     required(EXTRA_WINE), required(EXTRA_PREFIX),
                     "wine:wineboot.exe", sessionWorkdir, sessionSocketPath,
                     sessionLogFile.getAbsolutePath(),
-                    new String[] {"-u"}, bootEnvironment[0], bootEnvironment[1], sessionArchitecture);
+                    new String[] {"-i"}, bootEnvironment[0], bootEnvironment[1], sessionArchitecture);
             if (!boot.success()) {
                 appendSessionLog("[NEX] wineboot launch rejected: code=" +
                         boot.launchError + " errno=" + boot.systemError);
@@ -512,6 +576,8 @@ public final class NexDesktopActivity extends Activity {
             return;
         }
 
+        appendSessionLog("[NEX] Desktop-only mode selected; no game EXE is scheduled. " +
+                "Use PLAY in the library to launch the registered executable directly.");
         statusView.setText("Wine prefix siap · membuka desktop...");
         NexBridge.ProotLaunchResult shell = NexBridge.launchProot(
                 required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
@@ -695,6 +761,7 @@ public final class NexDesktopActivity extends Activity {
                 NexBridge.destroyProcess(prefixInitHandle);
                 prefixInitHandle = 0L;
                 if (boot.exitCode == 0 && boot.terminationSignal == 0) {
+                    markWinePrefixInitialized();
                     startExplorerAndGame();
                 } else {
                     appendSessionLog("[NEX] wineboot exited: code=" + boot.exitCode +
