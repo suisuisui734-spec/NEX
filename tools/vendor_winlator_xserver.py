@@ -130,12 +130,12 @@ def main() -> None:
     keyboard = dst / "xserver/Keyboard.java"
     text = keyboard.read_text(encoding="utf-8")
     text = text.replace("import androidx.collection.ArraySet;", "import android.util.ArraySet;")
-    text = text.replace("import com.winlator.core.AppUtils;", "import android.os.Handler;\\nimport android.os.Looper;")
+    text = text.replace("import com.winlator.core.AppUtils;", "import android.os.Handler;\nimport android.os.Looper;")
     text = text.replace("import com.winlator.inputcontrols.ExternalController;", "")
-    text = text.replace("        if (ExternalController.isGameController(event.getDevice())) return false;\\n", "")
+    text = text.replace("        if (ExternalController.isGameController(event.getDevice())) return false;\n", "")
     text = text.replace(
         "                AppUtils.runDelayed(() -> xServer.injectKeyRelease(xKeycode), 30);",
-        "                new Handler(Looper.getMainLooper()).postDelayed(\\n"
+        "                new Handler(Looper.getMainLooper()).postDelayed(\n"
         "                        () -> xServer.injectKeyRelease(xKeycode), 30L);"
     )
     if "AppUtils" in text or "ExternalController" in text:
@@ -215,7 +215,7 @@ public final class UnixSocketConfig {
     time_text = time_header.read_text(encoding="utf-8")
     if "#include <time.h>" not in time_text:
         time_text = time_text.replace("#include <sys/time.h>",
-                                      "#include <sys/time.h>\\n#include <time.h>")
+                                      "#include <sys/time.h>\n#include <time.h>")
     write(time_header, time_text)
 
     cursor = upstream / "app/src/main/res/drawable-hdpi/cursor.png"
