@@ -132,12 +132,27 @@ shell. After Wine prefix initialization, NEX creates the corresponding
 as its own are removed when a mapping is deleted; other Wine drive links are
 preserved. Explorer and game processes receive the same per-container mounts.
 
-Per-game shortcut overrides, profile import/export, and reliable concurrent
-sessions remain follow-up work.
+## Per-game shortcut settings
 
-This is an incremental container-management implementation, not full Winlator
-parity yet. Box64 presets, display dimensions and drive mappings are wired into
-the active session. Graphics/DX/audio preferences remain conservative metadata;
-per-game shortcut overrides, profile import/export, prefix migration and
-concurrent-session isolation remain follow-up work. The current launcher runs
-one active session at a time.
+Each entry in the game library can store independent shortcut overrides:
+Box64 preset (INHERIT, Stability/2, Balanced/4 or Performance/6 workers),
+desktop resolution (INHERIT, Auto, 1280x720, 1024x768 or 960x540),
+one game argument per line, and environment entries in KEY=VALUE form.
+The settings are persisted in the existing game-library JSON record; older
+records without these keys continue to load with all settings inherited.
+
+At launch, an inherited Box64 preset or resolution uses the active container's
+value. A selected per-game preset/resolution is passed to the same launch session
+without modifying the container profile. Per-game environment entries override
+matching global environment keys; other global entries are preserved. Empty
+per-game arguments inherit the general argument list. The app rejects malformed
+or duplicate per-game environment names and prevents shortcut settings from
+overriding NEX-managed paths and Wine/loader variables. These overrides affect
+the selected shortcut session only; they do not rewrite another game's record
+or the active container profile. First-run Wine prefix initialization retains
+its separate four-worker bootstrap setting.
+
+This remains an incremental container implementation, not full Winlator parity.
+Graphics/DX/audio preferences remain conservative metadata. Profile import/export,
+prefix migration and reliable concurrent-session isolation remain follow-up work.
+The current launcher runs one active session at a time.
