@@ -1206,8 +1206,11 @@ public final class NexDesktopActivity extends Activity {
                 " exit=" + result.exitCode + " signal=" + result.terminationSignal +
                 " errno=" + result.systemError +
                 (result.completed() ? "" :
-                        "; this cleanup path did not send SIGKILL after the 1200ms wait."));
-        if (result.completed()) NexBridge.destroyProcess(handle);
+                        "; escalating through native process-handle cleanup (SIGTERM, then SIGKILL)."));
+        // Destroy always reaps the native process handle. If the first graceful
+        // wait did not finish, nex_process_destroy performs a bounded SIGTERM /
+        // SIGKILL escalation before the exclusive session lock is released.
+        NexBridge.destroyProcess(handle);
     }
 
     private XKeycode mapKey(int code) {
