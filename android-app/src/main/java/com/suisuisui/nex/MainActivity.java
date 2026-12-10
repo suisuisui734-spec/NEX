@@ -18,6 +18,7 @@ import android.os.Environment;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -322,6 +323,9 @@ public final class MainActivity extends Activity {
         Button createContainerButton = addFullButton(containerCard, "+ Buat Container", true);
         createContainerButton.setOnClickListener(view -> showCreateContainerDialog());
         addGap(containerCard, 8);
+        Button editContainerButton = addFullButton(containerCard, "Atur Container Aktif", false);
+        editContainerButton.setOnClickListener(view -> showEditContainerDialog());
+        addGap(containerCard, 8);
         Button removeContainerButton = addFullButton(containerCard, "Hapus Profil Aktif", false);
         removeContainerButton.setOnClickListener(view -> removeActiveContainer());
         updateContainerStatus();
@@ -379,6 +383,15 @@ public final class MainActivity extends Activity {
         settingsCard.addView(statusView);
 
         restoreUserSettings();
+        displayResolution.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                applyResolutionSelection(position);
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) { }
+        });
         updateLaunchControls();
         initializeNex();
     }
@@ -387,9 +400,42 @@ public final class MainActivity extends Activity {
     private void updateContainerStatus() {
         if (containerManager == null || containerStatusView == null) return;
         ContainerManager.Profile profile = containerManager.getActive();
-        containerStatusView.setText(profile.name + "  •  " + profile.box64Preset +
-                "  •  " + profile.width + "×" + profile.height +
-                "\\nWine prefix: " + profile.prefixPath);
+        String resolution = profile.width == 0 ? "AUTO" :
+                profile.width + "×" + profile.height;
+        containerStatusView.setText(profile.name + "  •  Box64 " + profile.box64Preset +
+                " (" + profile.box64MaxCpu() + " core)  •  " + resolution +
+                "\nWine prefix: " + profile.prefixPath);
+    }
+
+    private int resolutionPosition(ContainerManager.Profile profile) {
+        if (profile.width == 1280 && profile.height == 720) return 1;
+        if (profile.width == 1024 && profile.height == 768) return 2;
+        if (profile.width == 960 && profile.height == 540) return 3;
+        return 0;
+    }
+
+    private void syncResolutionSpinner() {
+        if (displayResolution != null && containerManager != null) {
+            displayResolution.setSelection(resolutionPosition(containerManager.getActive()));
+        }
+    }
+
+    private void applyResolutionSelection(int position) {
+        if (containerManager == null) return;
+        int width;
+        int height;
+        switch (position) {
+            case 1: width = 1280; height = 720; break;
+            case 2: width = 1024; height = 768; break;
+            case 3: width = 960; height = 540; break;
+            default: width = 0; height = 0; break;
+        }
+        ContainerManager.Profile profile = containerManager.getActive();
+        if (profile.width == width && profile.height == height) return;
+        if (containerManager.updateSettings(profile.id, profile.name,
+                profile.box64Preset, width, height)) {
+            updateContainerStatus();
+        }
     }
 
     private void showContainerPicker() {
@@ -406,6 +452,7 @@ public final class MainActivity extends Activity {
                 .setSingleChoiceItems(names, selected, (dialog, which) -> {
                     containerManager.setActive(profiles.get(which).id);
                     updateContainerStatus();
+                    syncResolutionSpinner();
                     dialog.dismiss();
                 })
                 .setNegativeButton("Tutup", null)
@@ -426,7 +473,71 @@ public final class MainActivity extends Activity {
                         setExecutionStatus("Container gagal dibuat: prefix tidak dapat disiapkan.");
                     } else {
                         updateContainerStatus();
+                        syncResolutionSpinner();
                         setExecutionStatus("Container " + created.name + " dibuat. Prefix masih perlu diinisialisasi Wine pada peluncuran pertama.");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void showEditContainerDialog() {
+        ContainerManager.Profile profile = containerManager.getActive();
+        LinearLayout form = verticalLayout();
+        form.setPadding(dp(8), dp(4), dp(8), dp(4));
+
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setText(profile.name);
+        name.setHint("Nama container");
+        form.addView(name);
+
+        addFieldLabel(form, "Preset Box64");
+        Spinner cpuPreset = new Spinner(this);
+        String[] cpuLabels = {
+                "Stability · 2 core",
+                "Balanced · 4 core",
+                "Performance · 6 core"
+        };
+        cpuPreset.setAdapter(new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item, cpuLabels));
+        cpuPreset.setSelection("STABILITY".equals(profile.box64Preset) ? 0 :
+                ("PERFORMANCE".equals(profile.box64Preset) ? 2 : 1));
+        form.addView(cpuPreset);
+
+        addFieldLabel(form, "Resolusi container");
+        Spinner resolution = new Spinner(this);
+        resolution.setAdapter(new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item,
+                new String[] {"Otomatis mengikuti layar", "1280 × 720",
+                        "1024 × 768", "960 × 540"}));
+        resolution.setSelection(resolutionPosition(profile));
+        form.addView(resolution);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Pengaturan " + profile.name)
+                .setMessage("Preset CPU diterapkan lewat rcfile Box64 khusus container. Preset ini tidak mengubah frekuensi CPU perangkat.")
+                .setView(form)
+                .setPositiveButton("Simpan", (dialog, which) -> {
+                    String preset = cpuPreset.getSelectedItemPosition() == 0
+                            ? "STABILITY" :
+                            (cpuPreset.getSelectedItemPosition() == 2
+                                    ? "PERFORMANCE" : "BALANCED");
+                    int selectedResolution = resolution.getSelectedItemPosition();
+                    int width = selectedResolution == 1 ? 1280 :
+                            (selectedResolution == 2 ? 1024 :
+                                    (selectedResolution == 3 ? 960 : 0));
+                    int height = selectedResolution == 1 ? 720 :
+                            (selectedResolution == 2 ? 768 :
+                                    (selectedResolution == 3 ? 540 : 0));
+                    boolean saved = containerManager.updateSettings(
+                            profile.id, name.getText().toString(), preset, width, height);
+                    if (saved) {
+                        updateContainerStatus();
+                        syncResolutionSpinner();
+                        setExecutionStatus("Pengaturan container disimpan. Berlaku pada sesi berikutnya.");
+                    } else {
+                        setExecutionStatus("Pengaturan container tidak valid atau gagal disimpan.");
                     }
                 })
                 .setNegativeButton("Batal", null)
@@ -445,6 +556,7 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Hapus Profil", (dialog, which) -> {
                     if (containerManager.remove(active.id)) {
                         updateContainerStatus();
+                        syncResolutionSpinner();
                         setExecutionStatus("Profil dihapus. Prefix lama tetap tersimpan.");
                     }
                 })
@@ -974,30 +1086,23 @@ public final class MainActivity extends Activity {
     }
 
     private void restoreUserSettings() {
+        syncResolutionSpinner();
         SharedPreferences prefs = getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE);
-        displayResolution.setSelection(Math.max(0, Math.min(3,
-                prefs.getInt("display_resolution", 0))));
         gameArguments.setText(prefs.getString("game_arguments", ""));
         environmentOverrides.setText(prefs.getString("environment_overrides", ""));
     }
 
     private void persistUserSettings() {
-        if (displayResolution == null ||
-                gameArguments == null || environmentOverrides == null) return;
+        if (gameArguments == null || environmentOverrides == null) return;
         getSharedPreferences(PREFS_SETTINGS, MODE_PRIVATE).edit()
-                .putInt("display_resolution", displayResolution.getSelectedItemPosition())
                 .putString("game_arguments", gameArguments.getText().toString())
                 .putString("environment_overrides", environmentOverrides.getText().toString())
                 .apply();
     }
 
     private int[] selectedDisplaySize() {
-        switch (displayResolution.getSelectedItemPosition()) {
-            case 1: return new int[] {1280, 720};
-            case 2: return new int[] {1024, 768};
-            case 3: return new int[] {960, 540};
-            default: return new int[] {0, 0};
-        }
+        ContainerManager.Profile profile = containerManager.getActive();
+        return new int[] {profile.width, profile.height};
     }
 
     private String[] parseLines(EditText field) {
@@ -1077,7 +1182,9 @@ public final class MainActivity extends Activity {
         String[][] environment = parseEnvironment();
         if (environment == null) return;
 
+        ContainerManager.Profile activeProfile = containerManager.getActive();
         Intent intent = new Intent(this, NexDesktopActivity.class);
+        intent.putExtra(NexDesktopActivity.EXTRA_BOX64_MAXCPU, activeProfile.box64MaxCpu());
         intent.putExtra(NexDesktopActivity.EXTRA_PROOT, prootPath.getText().toString().trim());
         intent.putExtra(NexDesktopActivity.EXTRA_ROOTFS, rootfsPath.getText().toString().trim());
         intent.putExtra(NexDesktopActivity.EXTRA_BOX64, box64Guest);
