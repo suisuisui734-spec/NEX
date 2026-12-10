@@ -62,6 +62,9 @@ jobs:
 
           mkdir -p "$STAGE/components/proot"
           cp -a "$PROOT_ART/." "$STAGE/components/proot/"
+          # upload-artifact ZIP extraction resets regular-file modes to 0644.
+          # Restore the Android executable bit after its checksum has been verified.
+          chmod 0755 "$STAGE/components/proot/bin/proot"
           tar --zstd --no-same-owner -xf "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst" -C "$STAGE"
           tar --zstd --no-same-owner -xf "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst" -C "$STAGE"
 
