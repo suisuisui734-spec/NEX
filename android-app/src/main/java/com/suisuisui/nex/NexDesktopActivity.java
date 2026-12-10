@@ -39,6 +39,9 @@ public final class NexDesktopActivity extends Activity {
     public static final String EXTRA_ENV_NAMES = "nex.env.names";
     public static final String EXTRA_ENV_VALUES = "nex.env.values";
     public static final String EXTRA_PREFIX_ARCH = "nex.prefix.arch";
+    public static final String EXTRA_START_GAME = "nex.start_game";
+    public static final String EXTRA_DISPLAY_WIDTH = "nex.display.width";
+    public static final String EXTRA_DISPLAY_HEIGHT = "nex.display.height";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long prefixInitHandle;
@@ -50,6 +53,7 @@ public final class NexDesktopActivity extends Activity {
     private String[] sessionEnvironmentNames;
     private String[] sessionEnvironmentValues;
     private int sessionArchitecture;
+    private boolean sessionStartGame = true;
     private XServer xServer;
     private XServerView xServerView;
     private XConnectorEpoll connector;
@@ -122,8 +126,12 @@ public final class NexDesktopActivity extends Activity {
         setContentView(root);
 
         android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
-        int width = Math.max(ScreenInfo.MIN_WIDTH, metrics.widthPixels);
-        int height = Math.max(ScreenInfo.MIN_HEIGHT, metrics.heightPixels - dp(48));
+        int requestedWidth = getIntent().getIntExtra(EXTRA_DISPLAY_WIDTH, 0);
+        int requestedHeight = getIntent().getIntExtra(EXTRA_DISPLAY_HEIGHT, 0);
+        int width = requestedWidth > 0 ? requestedWidth : metrics.widthPixels;
+        int height = requestedHeight > 0 ? requestedHeight : metrics.heightPixels - dp(48);
+        width = Math.max(ScreenInfo.MIN_WIDTH, Math.min(width, 1920));
+        height = Math.max(ScreenInfo.MIN_HEIGHT, Math.min(height, 1200));
         xServer = new XServer(this, new ScreenInfo(width, height));
         xServer.setWindowFocusController((className, handle) -> { });
         xServerView = new XServerView(this, xServer);
@@ -192,6 +200,7 @@ public final class NexDesktopActivity extends Activity {
             sessionRootfsPath = rootfsPath;
             sessionWorkdir = required(EXTRA_WORKDIR);
             sessionArchitecture = getIntent().getIntExtra(EXTRA_PREFIX_ARCH, 1);
+            sessionStartGame = getIntent().getBooleanExtra(EXTRA_START_GAME, true);
             sessionSocketPath = socketDirectory.getAbsolutePath();
             sessionEnvironmentNames = safeNames;
             sessionEnvironmentValues = safeValues;
@@ -218,20 +227,20 @@ public final class NexDesktopActivity extends Activity {
 
     private void reportStartupFailure(Throwable error) {
         StringBuilder report = new StringBuilder();
-        report.append("NEX Desktop startup failure\\n");
-        report.append("SDK: ").append(android.os.Build.VERSION.SDK_INT).append('\\n');
+        report.append("NEX Desktop startup failure").append(System.lineSeparator());
+        report.append("SDK: ").append(android.os.Build.VERSION.SDK_INT).append(System.lineSeparator());
         report.append("Device: ").append(android.os.Build.MANUFACTURER).append(' ')
-                .append(android.os.Build.MODEL).append('\\n');
+                .append(android.os.Build.MODEL).append(System.lineSeparator());
         report.append("Error: ").append(error.getClass().getName()).append(": ")
-                .append(String.valueOf(error.getMessage())).append('\\n');
+                .append(String.valueOf(error.getMessage())).append(System.lineSeparator());
         for (StackTraceElement frame : error.getStackTrace()) {
-            report.append("  at ").append(frame.toString()).append('\\n');
+            report.append("  at ").append(frame.toString()).append(System.lineSeparator());
         }
         try {
             java.io.File log = new java.io.File(getFilesDir(), "nex-desktop-crash.txt");
             try (java.io.FileOutputStream output = new java.io.FileOutputStream(log, true)) {
                 output.write(report.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                output.write('\\n');
+                output.write(System.lineSeparator().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
         } catch (Throwable ignored) {
             android.util.Log.e("NEX-DESKTOP", "Unable to save startup report", ignored);
@@ -250,7 +259,8 @@ public final class NexDesktopActivity extends Activity {
         TextView detail = new TextView(this);
         detail.setText(error.getClass().getSimpleName() + ": " +
                 String.valueOf(error.getMessage()) +
-                "\\n\\nLaporan tersimpan: files/nex-desktop-crash.txt");
+                System.lineSeparator() + System.lineSeparator() +
+                "Laporan tersimpan: files/nex-desktop-crash.txt");
         detail.setTextColor(Color.rgb(220, 225, 232));
         detail.setTextSize(13);
         fallback.addView(detail);
@@ -290,7 +300,13 @@ public final class NexDesktopActivity extends Activity {
             statusView.setText("Explorer gagal · kode " + shell.launchError +
                     " · errno " + shell.systemError + ". Mencoba game di X Server.");
         }
-        handler.postDelayed(this::launchGameProcess, shell.success() ? 700L : 100L);
+        if (sessionStartGame) {
+            handler.postDelayed(this::launchGameProcess, shell.success() ? 700L : 100L);
+        } else {
+            statusView.setText(shell.success()
+                    ? "Desktop Windows siap. Mode desktop saja."
+                    : "X Server aktif, tetapi Wine Explorer gagal dibuka.");
+        }
         scheduleProcessPoll();
     }
 
