@@ -48,6 +48,8 @@ public final class NexDesktopActivity extends Activity {
     public static final String EXTRA_START_GAME = "nex.start_game";
     public static final String EXTRA_DISPLAY_WIDTH = "nex.display.width";
     public static final String EXTRA_DISPLAY_HEIGHT = "nex.display.height";
+    public static final String EXTRA_DRIVE_HOST_PATHS = "nex.drive.host_paths";
+    public static final String EXTRA_DRIVE_LETTERS = "nex.drive.letters";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private long prefixInitHandle;
@@ -59,6 +61,8 @@ public final class NexDesktopActivity extends Activity {
     private File sessionLogFile;
     private String[] sessionEnvironmentNames;
     private String[] sessionEnvironmentValues;
+    private String[] sessionDriveHostPaths = new String[0];
+    private String[] sessionDriveLetters = new String[0];
     private int sessionArchitecture;
     private boolean sessionStartGame = true;
     private XServer xServer;
@@ -453,6 +457,10 @@ public final class NexDesktopActivity extends Activity {
             sessionArchitecture = getIntent().getIntExtra(EXTRA_PREFIX_ARCH, 1);
             sessionStartGame = getIntent().getBooleanExtra(EXTRA_START_GAME, true);
             sessionSocketPath = socketDirectory.getAbsolutePath();
+            String[] drivePaths = getIntent().getStringArrayExtra(EXTRA_DRIVE_HOST_PATHS);
+            String[] driveLetters = getIntent().getStringArrayExtra(EXTRA_DRIVE_LETTERS);
+            sessionDriveHostPaths = drivePaths == null ? new String[0] : drivePaths;
+            sessionDriveLetters = driveLetters == null ? new String[0] : driveLetters;
 
             int box64MaxCpu = getIntent().getIntExtra(EXTRA_BOX64_MAXCPU, 4);
             File containerRcFile = prepareContainerBox64Rc(rootfsPath, box64MaxCpu);
@@ -597,8 +605,124 @@ public final class NexDesktopActivity extends Activity {
         setContentView(fallback);
     }
 
+
+    private void prepareDriveLinks() throws java.io.IOException {
+        if (sessionDriveHostPaths == null || sessionDriveLetters == null ||
+                sessionDriveHostPaths.length != sessionDriveLetters.length ||
+                sessionDriveHostPaths.length > 16) {
+            throw new java.io.IOException("Daftar drive tidak valid.");
+        }
+
+        File prefix = new File(required(EXTRA_PREFIX)).getCanonicalFile();
+        if (!prefix.isDirectory()) {
+            throw new java.io.IOException("Wine prefix tidak ditemukan.");
+        }
+        File dosDevices = new File(prefix, "dosdevices");
+        if (!dosDevices.exists() && !dosDevices.mkdirs()) {
+            throw new java.io.IOException("Tidak bisa menyiapkan folder dosdevices.");
+        }
+        File canonicalDosDevices = dosDevices.getCanonicalFile();
+        if (!canonicalDosDevices.isDirectory() ||
+                !canonicalDosDevices.getPath().startsWith(prefix.getPath() + File.separator)) {
+            throw new java.io.IOException("Folder dosdevices berada di luar Wine prefix.");
+        }
+
+        java.util.HashMap<String, String> mappings = new java.util.HashMap<>();
+        for (int index = 0; index < sessionDriveHostPaths.length; index++) {
+            String letter = sessionDriveLetters[index] == null ? "" :
+                    sessionDriveLetters[index].trim().toUpperCase(java.util.Locale.ROOT);
+            if (!letter.matches("[D-Z]")) {
+                throw new java.io.IOException("Huruf drive hanya boleh D sampai Z.");
+            }
+            String hostPath = sessionDriveHostPaths[index];
+            if (hostPath == null || hostPath.trim().isEmpty()) {
+                throw new java.io.IOException("Path drive " + letter + ": kosong.");
+            }
+            File folder = new File(hostPath).getCanonicalFile();
+            if (!folder.isDirectory() || !folder.canRead() || !folder.canExecute() ||
+                    folder.getPath().contains(":")) {
+                throw new java.io.IOException("Folder drive " + letter +
+                        ": tidak tersedia atau tidak dapat dibaca.");
+            }
+            if (mappings.put(letter, folder.getPath()) != null) {
+                throw new java.io.IOException("Huruf drive " + letter + ": duplikat.");
+            }
+        }
+
+        // Clean up only symlinks created by NEX. Leave all other Wine prefix
+        // drive links untouched unless the user explicitly maps that letter.
+        for (char drive = 'D'; drive <= 'Z'; drive++) {
+            String letter = Character.toString(drive);
+            String lower = letter.toLowerCase(java.util.Locale.ROOT);
+            File link = new File(canonicalDosDevices, lower + ":");
+            String mappedHost = mappings.get(letter);
+            boolean exists = true;
+            android.system.StructStat metadata;
+            try {
+                metadata = android.system.Os.lstat(link.getAbsolutePath());
+            } catch (android.system.ErrnoException error) {
+                if (error.errno == android.system.OsConstants.ENOENT) {
+                    exists = false;
+                    metadata = null;
+                } else {
+                    throw new java.io.IOException("Tidak bisa memeriksa drive " +
+                            letter + ": " + error.getMessage(), error);
+                }
+            }
+
+            if (exists && metadata != null) {
+                boolean symbolicLink = (metadata.st_mode & android.system.OsConstants.S_IFMT) ==
+                        android.system.OsConstants.S_IFLNK;
+                if (!symbolicLink) {
+                    if (mappedHost != null) {
+                        throw new java.io.IOException("Drive " + letter +
+                                ": sudah berisi file/folder fisik di prefix. Mapping tidak menimpanya.");
+                    }
+                    continue;
+                }
+                String target;
+                try {
+                    target = android.system.Os.readlink(link.getAbsolutePath());
+                } catch (android.system.ErrnoException error) {
+                    throw new java.io.IOException("Tidak bisa membaca symlink drive " +
+                            letter + ": " + error.getMessage(), error);
+                }
+                boolean nexOwnedTarget = target.matches("/mnt/nex-drive-[d-z]");
+                if (mappedHost != null || nexOwnedTarget) {
+                    try {
+                        android.system.Os.remove(link.getAbsolutePath());
+                    } catch (android.system.ErrnoException error) {
+                        throw new java.io.IOException("Tidak bisa memperbarui symlink drive " +
+                                letter + ": " + error.getMessage(), error);
+                    }
+                } else {
+                    continue;
+                }
+            }
+
+            if (mappedHost != null) {
+                String target = "/mnt/nex-drive-" + lower;
+                try {
+                    android.system.Os.symlink(target, link.getAbsolutePath());
+                } catch (android.system.ErrnoException error) {
+                    throw new java.io.IOException("Tidak bisa membuat symlink " +
+                            letter + ": -> " + target + ": " + error.getMessage(), error);
+                }
+                appendSessionLog("[NEX][DRIVE] " + letter + ": -> " + target +
+                        " host=" + mappedHost);
+            }
+        }
+    }
+
     private void startExplorerAndGame() {
         if (isFinishing() || isDestroyed()) return;
+        try {
+            prepareDriveLinks();
+        } catch (java.io.IOException error) {
+            appendSessionLog("[NEX][DRIVE] Mapping setup failed: " + error.getMessage());
+            statusView.setText("Drive Mapping gagal: " + error.getMessage());
+            return;
+        }
 
         // Play mode starts the selected executable directly after wineboot has
         // completed. Desktop mode is a separate, Explorer-only session.
@@ -619,7 +743,8 @@ public final class NexDesktopActivity extends Activity {
                 sessionLogFile.getAbsolutePath(),
                 new String[] {"/desktop=NEX," + xServer.screenInfo.width +
                         "x" + xServer.screenInfo.height},
-                sessionEnvironmentNames, sessionEnvironmentValues, sessionArchitecture);
+                sessionEnvironmentNames, sessionEnvironmentValues,
+                sessionDriveHostPaths, sessionDriveLetters, sessionArchitecture);
         if (shell.success()) {
             desktopShellHandle = shell.handle;
             statusView.setText("Explorer berjalan · menunggu jendela X11...");
@@ -640,7 +765,8 @@ public final class NexDesktopActivity extends Activity {
                 sessionLogFile.getAbsolutePath(),
                 getIntent().getStringArrayExtra(EXTRA_ARGUMENTS) == null
                         ? new String[0] : getIntent().getStringArrayExtra(EXTRA_ARGUMENTS),
-                sessionEnvironmentNames, sessionEnvironmentValues, sessionArchitecture);
+                sessionEnvironmentNames, sessionEnvironmentValues,
+                sessionDriveHostPaths, sessionDriveLetters, sessionArchitecture);
         if (!launch.success()) {
             statusView.setText("Game gagal diluncurkan · kode " + launch.launchError +
                     " · errno " + launch.systemError);
