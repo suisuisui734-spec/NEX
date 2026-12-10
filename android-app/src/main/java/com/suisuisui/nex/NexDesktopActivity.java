@@ -44,6 +44,7 @@ public final class NexDesktopActivity extends Activity {
     public static final String EXTRA_ENV_NAMES = "nex.env.names";
     public static final String EXTRA_ENV_VALUES = "nex.env.values";
     public static final String EXTRA_PREFIX_ARCH = "nex.prefix.arch";
+    public static final String EXTRA_BOX64_MAXCPU = "nex.box64.maxcpu";
     public static final String EXTRA_START_GAME = "nex.start_game";
     public static final String EXTRA_DISPLAY_WIDTH = "nex.display.width";
     public static final String EXTRA_DISPLAY_HEIGHT = "nex.display.height";
@@ -273,6 +274,22 @@ public final class NexDesktopActivity extends Activity {
     }
 
     private File prepareBootstrapBox64Rc(String rootfsPath) throws java.io.IOException {
+        return prepareBox64Rc(rootfsPath, "nex-box64-bootstrap.box64rc", 4,
+                "prefix bootstrap");
+    }
+
+    private File prepareContainerBox64Rc(String rootfsPath, int maxCpu)
+            throws java.io.IOException {
+        if (maxCpu != 2 && maxCpu != 4 && maxCpu != 6) {
+            throw new java.io.IOException("Preset Box64 NEX tidak valid: " + maxCpu);
+        }
+        return prepareBox64Rc(rootfsPath, "nex-container.box64rc", maxCpu,
+                "container profile");
+    }
+
+    private File prepareBox64Rc(
+            String rootfsPath, String fileName, int maxCpu, String purpose)
+            throws java.io.IOException {
         File systemConfig = new File(rootfsPath, "etc/box64.box64rc");
         if (!systemConfig.isFile() || !systemConfig.canRead()) {
             throw new java.io.IOException("Box64 system rcfile hilang/tidak terbaca: " +
@@ -283,7 +300,7 @@ public final class NexDesktopActivity extends Activity {
                 java.nio.file.Files.readAllBytes(systemConfig.toPath()),
                 java.nio.charset.StandardCharsets.UTF_8);
         String[] lines = source.split("\\r?\\n", -1);
-        StringBuilder patched = new StringBuilder(source.length() + 64);
+        StringBuilder patched = new StringBuilder(source.length() + 96);
         String section = "";
         int wineSections = 0;
         int wine64Sections = 0;
@@ -303,37 +320,41 @@ public final class NexDesktopActivity extends Activity {
                         "BOX64_MAXCPU".equalsIgnoreCase(trimmed.substring(0, equals).trim())) {
                     if ("wine".equalsIgnoreCase(section)) {
                         wineMaxCpuSettings++;
-                        line = "BOX64_MAXCPU=4 # NEX prefix bootstrap";
+                        line = "BOX64_MAXCPU=" + maxCpu + " # NEX " + purpose;
                     } else if ("wine64".equalsIgnoreCase(section)) {
                         wine64MaxCpuSettings++;
-                        line = "BOX64_MAXCPU=4 # NEX prefix bootstrap";
+                        line = "BOX64_MAXCPU=" + maxCpu + " # NEX " + purpose;
                     }
                 }
             }
 
             patched.append(line);
-            if (index + 1 < lines.length) patched.append('\n');
+            if (index + 1 < lines.length) patched.append('\\n');
         }
 
         if (wineSections != 1 || wine64Sections != 1 ||
                 wineMaxCpuSettings != 1 || wine64MaxCpuSettings != 1) {
             throw new java.io.IOException(
                     "Struktur [wine]/[wine64] BOX64_MAXCPU di rcfile tidak sesuai; " +
-                    "bootstrap dibatalkan agar profil CPU tidak diam-diam tertimpa.");
+                    "profil tidak diubah agar nilai CPU tidak diam-diam terlewat.");
         }
 
-        File bootstrapConfig = new File(
-                rootfsPath, "tmp/nex-box64-bootstrap.box64rc");
+        File managedConfig = new File(
+                rootfsPath, "tmp/" + fileName);
         try (java.io.FileOutputStream output =
-                     new java.io.FileOutputStream(bootstrapConfig, false)) {
+                     new java.io.FileOutputStream(managedConfig, false)) {
             output.write(patched.toString().getBytes(
                     java.nio.charset.StandardCharsets.UTF_8));
             output.flush();
+            output.getFD().sync();
         }
-        if (!bootstrapConfig.isFile() || bootstrapConfig.length() == 0L) {
-            throw new java.io.IOException("Gagal menulis Box64 bootstrap rcfile.");
+        if (!managedConfig.isFile() || managedConfig.length() == 0L) {
+            throw new java.io.IOException("Gagal menulis Box64 rcfile NEX.");
         }
-        return bootstrapConfig;
+        appendSessionLog("[NEX][BOX64] Managed rcfile=" +
+                managedConfig.getAbsolutePath() + " maxCPU=" + maxCpu +
+                " purpose=" + purpose);
+        return managedConfig;
     }
 
     private File prefixInitializationMarker() throws java.io.IOException {
@@ -432,8 +453,20 @@ public final class NexDesktopActivity extends Activity {
             sessionArchitecture = getIntent().getIntExtra(EXTRA_PREFIX_ARCH, 1);
             sessionStartGame = getIntent().getBooleanExtra(EXTRA_START_GAME, true);
             sessionSocketPath = socketDirectory.getAbsolutePath();
-            sessionEnvironmentNames = safeNames;
-            sessionEnvironmentValues = safeValues;
+
+            int box64MaxCpu = getIntent().getIntExtra(EXTRA_BOX64_MAXCPU, 4);
+            File containerRcFile = prepareContainerBox64Rc(rootfsPath, box64MaxCpu);
+            String[][] containerEnvironment = withEnvironmentOverride(
+                    safeNames, safeValues, "BOX64_MAXCPU",
+                    Integer.toString(box64MaxCpu));
+            containerEnvironment = withEnvironmentOverride(
+                    containerEnvironment[0], containerEnvironment[1],
+                    "BOX64_RCFILE", "/tmp/nex-container.box64rc");
+            sessionEnvironmentNames = containerEnvironment[0];
+            sessionEnvironmentValues = containerEnvironment[1];
+            appendSessionLog("[NEX][BOX64] Active container rcfile=" +
+                    containerRcFile.getAbsolutePath() + "; game and Explorer use " +
+                    box64MaxCpu + " Box64 worker CPUs; wineboot remains isolated at 4.");
 
             // A completed prefix is persistent across NEX sessions. Avoid repeating
             // the prefix update on every launch.
