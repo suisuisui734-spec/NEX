@@ -234,6 +234,17 @@ public final class UnixSocketConfig {
         shutil.rmtree(vortek_dst)
     (vortek_dst / "include").parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(vortek_include_src, vortek_dst / "include")
+
+    # The pinned stb_dxt implementation calls memcpy but does not include
+    # its declaration; modern Android Clang treats this as a hard C99 error.
+    stb_dxt = gladio_dst / "include/stb_dxt.h"
+    if not stb_dxt.is_file():
+        fail("GLadio stb_dxt.h header is missing.")
+    stb_text = stb_dxt.read_text(encoding="utf-8")
+    if "#include <string.h>" not in stb_text:
+        stb_dxt.write_text("#include <string.h>\\n" + stb_text,
+                           encoding="utf-8", newline="\\n")
+
     for name in GLADIO_SOURCES:
         if not (gladio_dst / "src" / name).is_file():
             fail("Missing required GLadio source: " + name)
