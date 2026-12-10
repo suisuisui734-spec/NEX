@@ -46,7 +46,13 @@ def safe_path(value: object) -> str:
     path = PurePosixPath(value)
     if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
         raise PackError(f"unsafe archive path: {value!r}")
-    if ":" in value or value != path.as_posix():
+    guest_rootfs_path = value.startswith("rootfs/")
+    drive_like_segment = any(re.match(r"^[A-Za-z]:", part) for part in path.parts)
+    # Debian multiarch package metadata legitimately uses names such as
+    # gcc-12-base:arm64.list inside the Linux guest rootfs. Keep host paths
+    # strict, and still reject drive-qualified Windows path segments.
+    if ((":" in value and not guest_rootfs_path) or drive_like_segment
+            or value != path.as_posix()):
         raise PackError(f"non-canonical archive path: {value!r}")
     return value
 
