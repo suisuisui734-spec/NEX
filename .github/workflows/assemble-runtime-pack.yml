@@ -196,13 +196,20 @@ jobs:
           PY
 
           mkdir -p "$GITHUB_WORKSPACE/build"
+          echo "AArch64 Box64 host-loader dependency check:"
+          sudo env -i \
+            HOME=/root TMPDIR=/tmp PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+            chroot "$STAGE/rootfs" /lib/ld-linux-aarch64.so.1 --list /usr/local/bin/box64
+
+          # Keep x86_64 guest lookup in BOX64_LD_LIBRARY_PATH only. A generic
+          # LD_LIBRARY_PATH containing x86_64 glibc would contaminate Box64's
+          # native AArch64 loader before Box64 can start.
           set +e
           sudo env -i \
             HOME=/root TMPDIR=/tmp PATH=/opt/wine/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             BOX64_LOG=2 BOX64_NOBANNER=0 \
             BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib \
             BOX64_PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
-            LD_LIBRARY_PATH=/opt/wine/lib:/opt/wine/lib/wine/x86_64-unix:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu \
             WINEDEBUG=-all \
             chroot "$STAGE/rootfs" /usr/local/bin/box64 /opt/wine/bin/wine --version \
             2>&1 | tee "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt"
