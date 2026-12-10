@@ -12,6 +12,7 @@ on:
       - 'include/**'
       - 'src/**'
       - 'tools/vendor_winlator_xserver.py'
+      - 'tools/patches/**'
   pull_request:
     branches: [main]
     paths:
