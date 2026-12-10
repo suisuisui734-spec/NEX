@@ -209,6 +209,39 @@ class RuntimePackTests(unittest.TestCase):
         result = verify_archive(self.package, digest)
         self.assertGreaterEqual(result["filesystem_objects"], 2500)
 
+    def test_allows_debian_multiarch_colon_in_rootfs_filename(self):
+        package_info = self.rootfs / "var/lib/dpkg/info/gcc-12-base:arm64.list"
+        package_info.parent.mkdir(parents=True, exist_ok=True)
+        package_info.write_text("package fixture\\n", encoding="utf-8")
+
+        digest = self.build()
+        result = verify_archive(self.package, digest)
+        self.assertEqual(result["pack_id"], "nex-test-runtime")
+        with zipfile.ZipFile(self.package) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+        paths = {
+            item["path"]
+            for component in manifest["components"]
+            for item in component["files"]
+        }
+        self.assertIn(
+            "rootfs/var/lib/dpkg/info/gcc-12-base:arm64.list",
+            paths,
+        )
+
+    def test_rejects_colon_in_host_component_filename(self):
+        host_file = self.root / "components/proot/bin/invalid:name"
+        host_file.write_bytes(b"not a runtime object")
+        with self.assertRaisesRegex(PackError, "non-canonical archive path"):
+            self.build()
+
+    def test_rejects_windows_drive_like_rootfs_segment(self):
+        drive_path = self.rootfs / "C:/unsafe"
+        drive_path.parent.mkdir(parents=True, exist_ok=True)
+        drive_path.write_bytes(b"not allowed")
+        with self.assertRaisesRegex(PackError, "non-canonical archive path"):
+            self.build()
+
     def test_rejects_special_files(self):
         fifo = self.rootfs / "unsupported.pipe"
         os.mkfifo(fifo)
