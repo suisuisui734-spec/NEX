@@ -8,7 +8,8 @@ import subprocess
 
 PINNED_COMMIT = "f8a211ce7fd776de9a2642b45d166016876eaa86"
 PACKAGES = ("xserver", "xconnector", "renderer", "math")
-CORE_FILES = ("Bitmask.java", "Callback.java", "ImageUtils.java", "CursorLocker.java")
+CORE_FILES = ("Bitmask.java", "Callback.java", "ImageUtils.java", "CursorLocker.java",
+              "ArrayUtils.java", "StringUtils.java")
 NATIVE_SOURCES = (
     "drawable.c", "gpu_image.c", "gpu_helper.c", "sysvshared_memory.c",
     "xconnector_epoll.c", "xinput_stream.c", "xoutput_stream.c",
@@ -50,6 +51,8 @@ def main() -> None:
         shutil.copy2(src / "core" / name, dst / "core" / name)
     (dst / "widget").mkdir(exist_ok=True)
     shutil.copy2(src / "widget/XServerView.java", dst / "widget/XServerView.java")
+    (dst / "sysvshm").mkdir(exist_ok=True)
+    shutil.copy2(src / "sysvshm/SysVSharedMemory.java", dst / "sysvshm/SysVSharedMemory.java")
 
     # Adapt XServer from the full Winlator app host to a plain Android Activity.
     server = dst / "xserver/XServer.java"
@@ -122,6 +125,38 @@ def main() -> None:
         fail("InputDeviceManager still requires WinHandler.")
     write(input_manager, text)
 
+    # Keyboard protocol handling only needs Android key events. Gamepad translation
+    # is integrated through NEX's input layer later, not Winlator's app-level helper.
+    keyboard = dst / "xserver/Keyboard.java"
+    text = keyboard.read_text(encoding="utf-8")
+    text = text.replace("import androidx.collection.ArraySet;", "import android.util.ArraySet;")
+    text = text.replace("import com.winlator.core.AppUtils;", "import android.os.Handler;\\nimport android.os.Looper;")
+    text = text.replace("import com.winlator.inputcontrols.ExternalController;", "")
+    text = text.replace("        if (ExternalController.isGameController(event.getDevice())) return false;\\n", "")
+    text = text.replace(
+        "                AppUtils.runDelayed(() -> xServer.injectKeyRelease(xKeycode), 30);",
+        "                new Handler(Looper.getMainLooper()).postDelayed(\\n"
+        "                        () -> xServer.injectKeyRelease(xKeycode), 30L);"
+    )
+    if "AppUtils" in text or "ExternalController" in text:
+        fail("Keyboard still requires Winlator app-level input classes.")
+    write(keyboard, text)
+
+    # Omit Winlator's FPS-overlay callback; NEX has a separate renderer telemetry layer.
+    draw_requests = dst / "xserver/requests/DrawRequests.java"
+    text = draw_requests.read_text(encoding="utf-8")
+    overlay = """            if (srcDrawableId != client.xServer.activity.frameRatingWindowId) {
+                Window srcWindow =  client.xServer.windowManager.getWindow(srcDrawableId);
+                client.xServer.activity.changeFrameRatingVisibility(srcWindow, true);
+            }
+"""
+    if overlay not in text:
+        fail("Winlator FPS overlay callback block not found.")
+    text = text.replace(overlay, "")
+    if "frameRatingWindowId" in text or "changeFrameRatingVisibility" in text:
+        fail("DrawRequests still depends on Winlator FPS overlay.")
+    write(draw_requests, text)
+
     # Keep this X server implementation independent of Winlator's container/launcher.
     for path in dst.rglob("*.java"):
         text = path.read_text(encoding="utf-8")
@@ -140,6 +175,8 @@ public abstract class GPUHelper {
         System.loadLibrary("nex_xserver");
     }
     public static native void setGlobalEGLContext();
+    public static native long createOffscreenEGLContext(boolean sharedContext);
+    public static native void destroyOffscreenEGLContext(long contextPtr);
 }
 """)
     write(dst / "xconnector/UnixSocketConfig.java", """package com.winlator.xconnector;
@@ -172,6 +209,14 @@ public final class UnixSocketConfig {
     for name in NATIVE_SOURCES:
         if not (native_dst / "src" / name).is_file():
             fail("Missing required native source: " + name)
+
+    # Upstream time_utils.h uses clock_gettime/nanosleep but only includes sys/time.h.
+    time_header = native_dst / "include/time_utils.h"
+    time_text = time_header.read_text(encoding="utf-8")
+    if "#include <time.h>" not in time_text:
+        time_text = time_text.replace("#include <sys/time.h>",
+                                      "#include <sys/time.h>\\n#include <time.h>")
+    write(time_header, time_text)
 
     cursor = upstream / "app/src/main/res/drawable-hdpi/cursor.png"
     if not cursor.is_file():
