@@ -34,8 +34,9 @@ mkdir -p "${ROOTFS}"
 PACKAGES=(
   ca-certificates libgcc-s1 libstdc++6 libunwind8 zlib1g libzstd1
   libx11-6 libxext6 libxrender1 libxfixes3 libxcursor1 libxi6
-  libxrandr2 libxinerama1 libxcomposite1 libxdamage1 libxss1
+  libxrandr2 libxinerama1 libxcomposite1 libxdamage1 libxss1 libxxf86vm1
   libasound2 libpulse0 libvulkan1
+  libfreetype6 libfontconfig1 fonts-dejavu-core
 )
 INCLUDE="$(IFS=,; printf '%s' "${PACKAGES[*]}")"
 printf 'Building Debian %s ARM64 from %s\n' "${SUITE}" "${SNAPSHOT}"
