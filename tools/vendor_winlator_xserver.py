@@ -196,6 +196,8 @@ def main() -> None:
         text = text.replace(extension_anchor,
                             "            new XInputExtension(this, opcode--),\n"
                             "            new ShapeExtension(this, opcode--)\n")
+    if "new ShapeExtension(this, opcode--)" not in text:
+        fail("X Server SHAPE extension registration was not installed.")
     write(server, text)
 
     window_source = dst / "xserver/Window.java"
