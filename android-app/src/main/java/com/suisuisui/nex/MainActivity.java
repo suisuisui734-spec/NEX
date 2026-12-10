@@ -39,6 +39,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_RUNTIME_PACK = 4102;
     private static final int REQUEST_RUNTIME_CHECKSUM = 4103;
     private static final int REQUEST_GAME_FOLDER = 4104;
+    private static final int REQUEST_STORAGE_PERMISSION = 4105;
     private static final String PREFS_RUNTIME = "nex_runtime_pack";
 
     private static final int COLOR_BACKGROUND = Color.rgb(10, 15, 21);
@@ -414,10 +415,32 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseGameFolder() {
+        if (android.os.Build.VERSION.SDK_INT >= 23 &&
+                checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[] {android.Manifest.permission.READ_EXTERNAL_STORAGE},
+                    REQUEST_STORAGE_PERMISSION);
+            return;
+        }
+        openGameFolderPicker();
+    }
+
+    private void openGameFolderPicker() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent, REQUEST_GAME_FOLDER);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_STORAGE_PERMISSION && grantResults.length > 0 &&
+                grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            openGameFolderPicker();
+        } else if (requestCode == REQUEST_STORAGE_PERMISSION) {
+            gameLibraryStatus.setText("Izin penyimpanan diperlukan agar proses PRoot dapat membaca folder game.");
+        }
     }
 
     private void scanGameFolder(Uri treeUri) {
