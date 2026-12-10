@@ -569,6 +569,8 @@ public final class RuntimePackManager {
         for (PackFile file : pack.files) totalBytes += file.size;
         long completedBytes = 0L;
         long lastReportedBytes = 0L;
+        int completedObjects = 0;
+        int lastReportedObjects = 0;
         List<PackFile> hardlinks = new ArrayList<>();
         List<PackFile> directories = new ArrayList<>();
 
@@ -598,8 +600,13 @@ public final class RuntimePackManager {
                 }
                 verifyPayload(zip, entry, file);
                 directories.add(file);
-                reportProgress(progress, "Extracting and verifying runtime files",
-                        completedBytes, totalBytes);
+                completedObjects++;
+                if (completedObjects - lastReportedObjects >= 256 ||
+                        completedObjects == pack.files.size()) {
+                    reportProgress(progress, "Extracting and verifying runtime files",
+                            completedBytes, totalBytes);
+                    lastReportedObjects = completedObjects;
+                }
                 continue;
             }
 
@@ -627,8 +634,15 @@ public final class RuntimePackManager {
                     hardlinks.add(file);
                 }
                 completedBytes += file.size;
-                reportProgress(progress, "Extracting and verifying runtime files",
-                        completedBytes, totalBytes);
+                completedObjects++;
+                if (completedBytes - lastReportedBytes >= 4L * 1024L * 1024L ||
+                        completedObjects - lastReportedObjects >= 256 ||
+                        completedObjects == pack.files.size()) {
+                    reportProgress(progress, "Extracting and verifying runtime files",
+                            completedBytes, totalBytes);
+                    lastReportedBytes = completedBytes;
+                    lastReportedObjects = completedObjects;
+                }
                 continue;
             }
 
@@ -666,8 +680,13 @@ public final class RuntimePackManager {
                 throw new IOException("Runtime object checksum verification failed: " + file.path);
             }
             chmod(destination, file.mode);
-            reportProgress(progress, "Extracting and verifying runtime files",
-                    completedBytes, totalBytes);
+            completedObjects++;
+            if (completedObjects - lastReportedObjects >= 256 ||
+                    completedObjects == pack.files.size()) {
+                reportProgress(progress, "Extracting and verifying runtime files",
+                        completedBytes, totalBytes);
+                lastReportedObjects = completedObjects;
+            }
         }
 
         for (PackFile file : hardlinks) {
