@@ -1,5 +1,11 @@
 name: NEX Refresh Wine Native Dependencies (Reuse Existing Runtime)
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/build_glibc_rootfs.sh'
+      - 'tools/refresh_runtime_font_dependencies.sh'
+      - '.github/workflows/refresh-runtime-font-dependencies.yml'
   workflow_dispatch:
     inputs:
       source_run_id:
@@ -26,7 +32,7 @@ jobs:
           path: build/runtime-artifacts
           merge-multiple: false
           repository: ${{ github.repository }}
-          run-id: ${{ inputs.source_run_id }}
+          run-id: ${{ inputs.source_run_id || '48423117847' }}
           github-token: ${{ github.token }}
 
       - name: Install Debian rootfs build tools
