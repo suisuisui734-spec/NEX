@@ -53,6 +53,23 @@ jobs:
           gradle-version: "8.9"
       - name: Build debug APK
         run: gradle --no-daemon :android-app:assembleDebug
+      - name: Verify GLX GLES JNI bridge in APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=android-app/build/outputs/apk/debug/android-app-debug.apk
+          LIB=lib/arm64-v8a/libnex_xserver.so
+          unzip -Z1 "$APK" | grep -Fx "$LIB"
+          unzip -p "$APK" "$LIB" > /tmp/libnex_xserver.so
+          LLVM_NM="$ANDROID_SDK_ROOT/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$LLVM_NM" -D --defined-only /tmp/libnex_xserver.so > /tmp/nex-xserver-symbols.txt
+          for symbol in \
+            Java_com_winlator_xserver_extensions_GLXExtension_createGLContext \
+            Java_com_winlator_xserver_extensions_GLXExtension_destroyGLContext \
+            Java_com_winlator_xserver_extensions_GLXExtension_createGLXContext \
+            Java_com_winlator_xserver_extensions_GLXExtension_destroyGLXContext; do
+            grep -F "$symbol" /tmp/nex-xserver-symbols.txt
+          done
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
