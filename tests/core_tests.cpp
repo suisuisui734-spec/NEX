@@ -309,6 +309,9 @@ int main() {
     require(proot_plan.environment_overrides[9].name == "BOX64_LOG" &&
             proot_plan.environment_overrides[9].value == "1",
             "PRoot enables Box64 startup diagnostics");
+    require(proot_plan.environment_overrides[10].name == "WINEDLLPATH" &&
+            proot_plan.environment_overrides[10].value == "/opt/wine/lib/wine",
+            "PRoot provides Wine's builtin DLL search directory");
     require(proot_plan.proot_tmp_directory_path ==
                 (proot_base / "nex-proot-tmp").string(),
             "PRoot uses app-private storage for host temporary files");
