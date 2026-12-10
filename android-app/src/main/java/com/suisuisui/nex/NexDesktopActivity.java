@@ -230,7 +230,7 @@ public final class NexDesktopActivity extends Activity {
             }
 
             patched.append(line);
-            if (index + 1 < lines.length) patched.append('\\n');
+            if (index + 1 < lines.length) patched.append('\n');
         }
 
         if (wineSections != 1 || wine64Sections != 1 ||
