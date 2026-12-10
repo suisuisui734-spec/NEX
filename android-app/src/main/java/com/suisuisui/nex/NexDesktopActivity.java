@@ -12,6 +12,10 @@ import android.os.Looper;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -59,6 +63,8 @@ public final class NexDesktopActivity extends Activity {
     private String sessionWorkdir;
     private String sessionSocketPath;
     private File sessionLogFile;
+    private RandomAccessFile sessionLockHandle;
+    private FileLock sessionFileLock;
     private String[] sessionEnvironmentNames;
     private String[] sessionEnvironmentValues;
     private String[] sessionDriveHostPaths = new String[0];
@@ -476,8 +482,59 @@ public final class NexDesktopActivity extends Activity {
         return true;
     }
 
+    private boolean acquireSessionLock() throws java.io.IOException {
+        if (sessionFileLock != null && sessionFileLock.isValid()) return true;
+        File lockPath = new File(getFilesDir(), "nex-active-session.lock");
+        sessionLockHandle = new RandomAccessFile(lockPath, "rw");
+        try {
+            sessionFileLock = sessionLockHandle.getChannel().tryLock();
+        } catch (OverlappingFileLockException error) {
+            sessionFileLock = null;
+        }
+        if (sessionFileLock == null) {
+            sessionLockHandle.close();
+            sessionLockHandle = null;
+            return false;
+        }
+        sessionLockHandle.setLength(0L);
+        sessionLockHandle.write(("NEX active Android session pid=" +
+                android.os.Process.myPid() + System.lineSeparator())
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        sessionLockHandle.getFD().sync();
+        appendSessionLog("[NEX][LIFECYCLE] Exclusive app session lock acquired.");
+        return true;
+    }
+
+    private void releaseSessionLock() {
+        if (sessionFileLock != null) {
+            try {
+                sessionFileLock.release();
+            } catch (java.io.IOException error) {
+                appendSessionLog("[NEX][LIFECYCLE] Session lock release failed: " +
+                        error.getMessage());
+            }
+            sessionFileLock = null;
+        }
+        if (sessionLockHandle != null) {
+            try {
+                sessionLockHandle.close();
+            } catch (java.io.IOException error) {
+                android.util.Log.e("NEX-DESKTOP",
+                        "Cannot close session lock file", error);
+            }
+            sessionLockHandle = null;
+        }
+    }
+
     private void startDesktopSession() {
         try {
+            if (!acquireSessionLock()) {
+                android.util.Log.w("NEX-DESKTOP",
+                        "Launch rejected because another NEX desktop session is active.");
+                statusView.setText("Sesi NEX lain masih berjalan. Tutup sesi tersebut " +
+                        "sebelum menjalankan game atau desktop baru.");
+                return;
+            }
             sessionLogFile = new File(getFilesDir(), "nex-session.log");
             try (java.io.FileOutputStream output =
                          new java.io.FileOutputStream(sessionLogFile, false)) {
@@ -1189,6 +1246,7 @@ public final class NexDesktopActivity extends Activity {
             connector.destroy();
             connector = null;
         }
+        releaseSessionLock();
         super.onDestroy();
     }
 }
