@@ -349,6 +349,10 @@ int main() {
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,
             "PRoot protects the Box64 guest library search path");
+    proot_config.environment_overrides = {{"BOX64_RCFILE", "/tmp/user.box64rc"}};
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidEnvironment,
+            "PRoot protects the NEX-managed Box64 rcfile path");
     proot_config.environment_overrides = {{"PROOT_TMP_DIR", "/tmp"}};
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,
