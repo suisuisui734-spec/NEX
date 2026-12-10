@@ -3,6 +3,16 @@ name: NEX PRoot Android ARM64
 on:
   push:
     branches: [main]
+    paths:
+      - 'tools/build_proot_android.sh'
+      - 'tools/patch_proot_android.py'
+      - 'tools/talloc_bionic_compat.c'
+      - 'tools/proot-android-source.lock.json'
+    paths:
+      - 'tools/build_proot_android.sh'
+      - 'tools/patch_proot_android.py'
+      - 'tools/talloc_bionic_compat.c'
+      - 'tools/proot-android-source.lock.json'
   pull_request:
     branches: [main]
   workflow_dispatch:

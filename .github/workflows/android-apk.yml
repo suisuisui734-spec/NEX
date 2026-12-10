@@ -2,6 +2,24 @@ name: NEX Android APK
 on:
   push:
     branches: [main]
+    paths:
+      - 'CMakeLists.txt'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'android-app/**'
+      - 'android/**'
+      - 'include/**'
+      - 'src/**'
+    paths:
+      - 'CMakeLists.txt'
+      - 'settings.gradle.kts'
+      - 'build.gradle.kts'
+      - 'gradle.properties'
+      - 'android-app/**'
+      - 'android/**'
+      - 'include/**'
+      - 'src/**'
   pull_request:
     branches: [main]
   workflow_dispatch:

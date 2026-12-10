@@ -3,6 +3,12 @@ name: NEX Box64 Linux ARM64 glibc
 on:
   push:
     branches: [main]
+    paths:
+      - 'tools/build_box64_linux.sh'
+      - 'tools/box64-source.lock.json'
+    paths:
+      - 'tools/build_box64_linux.sh'
+      - 'tools/box64-source.lock.json'
   pull_request:
     branches: [main]
   workflow_dispatch:

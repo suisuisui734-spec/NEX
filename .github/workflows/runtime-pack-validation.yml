@@ -2,6 +2,12 @@ name: NEX Runtime Pack Validation
 on:
   push:
     branches: [main]
+    paths:
+      - 'tools/runtime_pack.py'
+      - 'tools/tests/**'
+    paths:
+      - 'tools/runtime_pack.py'
+      - 'tools/tests/**'
   pull_request:
     branches: [main]
   workflow_dispatch:

@@ -3,6 +3,12 @@ name: NEX Linux glibc RootFS ARM64
 on:
   push:
     branches: [main]
+    paths:
+      - 'tools/build_glibc_rootfs.sh'
+      - 'tools/glibc-rootfs-source.lock.json'
+    paths:
+      - 'tools/build_glibc_rootfs.sh'
+      - 'tools/glibc-rootfs-source.lock.json'
   pull_request:
     branches: [main]
   workflow_dispatch:

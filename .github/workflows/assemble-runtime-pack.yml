@@ -1,0 +1,221 @@
+name: NEX Assemble Existing Runtime Artifacts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/assemble-runtime-pack.yml'
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: Successful NEX Runtime Integration run containing the existing component artifacts
+        required: true
+        type: string
+        default: '48423117847'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  assemble-runtime-pack:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      NEX_SOURCE_RUN_ID: ${{ inputs.source_run_id || '48423117847' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download existing runtime component artifacts (no component rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nex-*
+          path: build/runtime-artifacts
+          merge-multiple: false
+          repository: ${{ github.repository }}
+          run-id: ${{ env.NEX_SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Install archive and ELF inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd binutils python3
+
+      - name: Verify and assemble the existing component artifacts
+        run: |
+          set -euo pipefail
+          STAGE="$GITHUB_WORKSPACE/build/nex-runtime-staging"
+          ROOTFS_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-rootfs-bookworm-box64-arm64"
+          WINE_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-wine-11-wow64-x86_64"
+          PROOT_ART="$GITHUB_WORKSPACE/build/runtime-artifacts/nex-proot-android-arm64"
+
+          test -s "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst"
+          test -s "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst.sha256"
+          test -s "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst"
+          test -s "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst.sha256"
+          test -s "$PROOT_ART/bin/proot"
+          test -s "$PROOT_ART/SHA256SUMS"
+
+          (cd "$ROOTFS_ART" && sha256sum --check nex-rootfs-bookworm-box64-arm64.tar.zst.sha256)
+          (cd "$WINE_ART" && sha256sum --check nex-wine-11-wow64-x86_64.tar.zst.sha256)
+          (cd "$PROOT_ART" && sha256sum --check SHA256SUMS)
+
+          mkdir -p "$STAGE/components/proot"
+          cp -a "$PROOT_ART/." "$STAGE/components/proot/"
+          tar --zstd --no-same-owner -xf "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst" -C "$STAGE"
+          tar --zstd --no-same-owner -xf "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst" -C "$STAGE"
+
+          test -x "$STAGE/components/proot/bin/proot"
+          test -x "$STAGE/rootfs/usr/local/bin/box64"
+          test -x "$STAGE/rootfs/opt/wine/bin/wine"
+
+          echo "Wine ELF interpreter:"
+          readelf -l "$STAGE/rootfs/opt/wine/bin/wine" | grep -F 'Requesting program interpreter'
+
+          # Debian ARM64 has no x86_64 /lib64 loader. Wine's PT_INTERP can
+          # still point to /lib64/ld-linux-x86-64.so.2 even though the matching
+          # x86_64 loader is staged under /lib/x86_64-linux-gnu. Add only the
+          # missing in-rootfs compatibility link; never replace an existing path.
+          python3 - "$STAGE/rootfs" "$STAGE/rootfs/opt/wine/bin/wine" <<'PY'
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          root = pathlib.Path(sys.argv[1]).resolve()
+          wine = pathlib.Path(sys.argv[2]).resolve()
+          output = subprocess.check_output(
+              ["readelf", "-l", str(wine)], text=True, stderr=subprocess.STDOUT
+          )
+          match = re.search(r"Requesting program interpreter:\s*(.*?)\]", output)
+          if not match:
+              raise SystemExit("Wine ELF has no readable PT_INTERP entry.")
+          interpreter = match.group(1).strip()
+          if not interpreter.startswith("/") or ".." in pathlib.PurePosixPath(interpreter).parts:
+              raise SystemExit("Wine ELF declares an unsafe PT_INTERP path: " + interpreter)
+
+          destination = root / interpreter.lstrip("/")
+          def is_x86_64_elf(path):
+              try:
+                  with path.open("rb") as stream:
+                      header = stream.read(20)
+                  return (len(header) >= 20 and header[:4] == b"\x7fELF"
+                          and header[4] == 2 and header[5] == 1
+                          and int.from_bytes(header[18:20], "little") == 62)
+              except OSError:
+                  return False
+
+          if destination.exists():
+              if not is_x86_64_elf(destination.resolve()):
+                  raise SystemExit("Existing Wine interpreter path is not an x86_64 ELF: " + str(destination))
+              print("Wine interpreter already present:", interpreter)
+          else:
+              name = pathlib.PurePosixPath(interpreter).name
+              candidates = [
+                  root / "lib/x86_64-linux-gnu" / name,
+                  root / "usr/lib/x86_64-linux-gnu" / name,
+                  root / "usr/lib/box64-x86_64-linux-gnu" / name,
+              ]
+              candidates.extend(
+                  path for path in root.rglob(name)
+                  if path not in candidates and path.is_file()
+              )
+              source = next((p.resolve() for p in candidates if p.exists() and is_x86_64_elf(p.resolve())), None)
+              if source is None:
+                  raise SystemExit(
+                      "The x86_64 PT_INTERP loader is missing from the existing Wine/rootfs artifacts: "
+                      + interpreter
+                  )
+              if not source.is_relative_to(root):
+                  raise SystemExit("Resolved x86_64 interpreter escapes the guest rootfs.")
+              destination.parent.mkdir(parents=True, exist_ok=True)
+              if os.path.lexists(destination):
+                  raise SystemExit("Refusing to replace an existing PT_INTERP path: " + str(destination))
+              destination.symlink_to(os.path.relpath(source, destination.parent))
+              if not is_x86_64_elf(destination.resolve()):
+                  raise SystemExit("Created Wine PT_INTERP link does not resolve to an x86_64 ELF.")
+              print("Created guest-only Wine interpreter link:", interpreter, "->", source.relative_to(root))
+
+          PY
+
+          mkdir -p "$GITHUB_WORKSPACE/build"
+          set +e
+          sudo chroot "$STAGE/rootfs" /usr/bin/env -i \
+            HOME=/root TMPDIR=/tmp PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
+            BOX64_LOG=1 BOX64_NOBANNER=0 \
+            BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib \
+            BOX64_PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
+            LD_LIBRARY_PATH=/opt/wine/lib:/opt/wine/lib/wine/x86_64-unix:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu \
+            WINEDEBUG=-all \
+            /usr/local/bin/box64 /opt/wine/bin/wine --version \
+            2>&1 | tee "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt"
+          SMOKE_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$SMOKE_STATUS" -ne 0 ]]; then
+            echo "Wine through Box64 failed (exit $SMOKE_STATUS). Guest ELF and loader diagnostics:"
+            readelf -h "$STAGE/rootfs/opt/wine/bin/wine" || true
+            readelf -l "$STAGE/rootfs/opt/wine/bin/wine" || true
+            find "$STAGE/rootfs/lib" "$STAGE/rootfs/usr/lib" -maxdepth 3 \
+              \( -name 'ld-linux-x86-64.so.2' -o -name 'libc.so.6' \) -print 2>/dev/null || true
+            cat "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt" || true
+            exit "$SMOKE_STATUS"
+          fi
+          grep -Fq 'wine-11.0' "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt"
+
+          python3 - "$STAGE/runtime-pack-descriptor.json" \
+            "$STAGE/components/proot/metadata.json" \
+            "$ROOTFS_ART/rootfs-box64-manifest.json" \
+            "$WINE_ART/wine-component.json" <<'PY'
+          import json,sys
+          descriptor_path,proot_path,rootfs_path,wine_path=sys.argv[1:]
+          with open(proot_path,encoding="utf-8") as f: proot=json.load(f)
+          with open(rootfs_path,encoding="utf-8") as f: rootfs=json.load(f)
+          with open(wine_path,encoding="utf-8") as f: wine=json.load(f)
+          descriptor={
+            "pack_id":"nex-android-arm64","version":"0.13.1",
+            "target":{"os":"android","abi":"arm64-v8a","host_libc":"bionic",
+                      "runtime_libc":"glibc","min_api":26},
+            "components":[
+              {"id":"proot","kind":"proot-android","version":proot["component_version"],
+               "required":True,"execution":"android-native","host_abi":"arm64-v8a",
+               "libc":"bionic","root":"components/proot",
+               "entrypoint":"components/proot/bin/proot"},
+              {"id":"rootfs","kind":"linux-glibc-rootfs","version":rootfs["version"],
+               "required":True,"execution":"rootfs-data","root":"rootfs"},
+              {"id":"box64","kind":"box64","version":"0.4.5","required":True,
+               "execution":"proot-host","host_abi":"aarch64-linux-gnu","libc":"glibc",
+               "entrypoint":"rootfs/usr/local/bin/box64","files":[]},
+              {"id":"wine","kind":"wine-wow64","version":wine["version"],"required":True,
+               "execution":"box64-guest","guest_abi":"x86_64-linux-gnu",
+               "entrypoint":"rootfs/opt/wine/bin/wine","files":[]}
+            ]
+          }
+          with open(descriptor_path,"w",encoding="utf-8",newline="\n") as f:
+              json.dump(descriptor,f,indent=2,sort_keys=True); f.write("\n")
+          PY
+
+          python3 tools/runtime_pack.py build \
+            --descriptor "$STAGE/runtime-pack-descriptor.json" \
+            --root "$STAGE" \
+            --output "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64.nexpak" \
+            | tee "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64-build-report.txt"
+          DIGEST="$(sha256sum "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64.nexpak" | awk '{print $1}')"
+          printf '%s  %s\n' "$DIGEST" "nex-android-arm64-wine11-wow64.nexpak" \
+            > "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64.nexpak.sha256"
+          python3 tools/runtime_pack.py verify \
+            --package "$GITHUB_WORKSPACE/build/nex-android-arm64-wine11-wow64.nexpak" \
+            --expected-sha256 "$DIGEST"
+
+      - name: Upload assembled Runtime Pack
+        uses: actions/upload-artifact@v4
+        with:
+          name: nex-android-arm64-wine11-wow64-runtime-pack
+          path: |
+            build/nex-android-arm64-wine11-wow64.nexpak
+            build/nex-android-arm64-wine11-wow64.nexpak.sha256
+            build/nex-android-arm64-wine11-wow64-build-report.txt
+            build/nex-wine-box64-smoke.txt
+            build/nex-runtime-staging/runtime-pack-descriptor.json
+          if-no-files-found: error
+          retention-days: 30
