@@ -252,6 +252,7 @@ public final class RuntimePackManager {
         reportProgress(progress, "Copying archive and calculating SHA-256", 0L, -1L);
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         long total = 0L;
+        long lastReported = 0L;
         try (InputStream input = context.getContentResolver().openInputStream(uri);
              FileOutputStream output = new FileOutputStream(destination, false)) {
             if (input == null) throw new IOException("Cannot open selected runtime pack.");
@@ -265,7 +266,10 @@ public final class RuntimePackManager {
                 }
                 digest.update(buffer, 0, count);
                 output.write(buffer, 0, count);
-                reportProgress(progress, "Copying archive and calculating SHA-256", total, -1L);
+                if (total - lastReported >= 4L * 1024L * 1024L) {
+                    reportProgress(progress, "Copying archive and calculating SHA-256", total, -1L);
+                    lastReported = total;
+                }
             }
             output.getFD().sync();
         }
