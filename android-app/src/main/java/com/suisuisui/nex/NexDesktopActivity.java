@@ -190,6 +190,70 @@ public final class NexDesktopActivity extends Activity {
         }
     }
 
+    private File prepareBootstrapBox64Rc(String rootfsPath) throws java.io.IOException {
+        File systemConfig = new File(rootfsPath, "etc/box64.box64rc");
+        if (!systemConfig.isFile() || !systemConfig.canRead()) {
+            throw new java.io.IOException("Box64 system rcfile hilang/tidak terbaca: " +
+                    systemConfig.getAbsolutePath());
+        }
+
+        String source = new String(
+                java.nio.file.Files.readAllBytes(systemConfig.toPath()),
+                java.nio.charset.StandardCharsets.UTF_8);
+        String[] lines = source.split("\\r?\\n", -1);
+        StringBuilder patched = new StringBuilder(source.length() + 64);
+        String section = "";
+        int wineSections = 0;
+        int wine64Sections = 0;
+        int wineMaxCpuSettings = 0;
+        int wine64MaxCpuSettings = 0;
+
+        for (int index = 0; index < lines.length; index++) {
+            String line = lines[index];
+            String trimmed = line.trim();
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                section = trimmed.substring(1, trimmed.length() - 1).trim();
+                if ("wine".equalsIgnoreCase(section)) wineSections++;
+                if ("wine64".equalsIgnoreCase(section)) wine64Sections++;
+            } else {
+                int equals = trimmed.indexOf('=');
+                if (equals > 0 &&
+                        "BOX64_MAXCPU".equalsIgnoreCase(trimmed.substring(0, equals).trim())) {
+                    if ("wine".equalsIgnoreCase(section)) {
+                        wineMaxCpuSettings++;
+                        line = "BOX64_MAXCPU=4 # NEX prefix bootstrap";
+                    } else if ("wine64".equalsIgnoreCase(section)) {
+                        wine64MaxCpuSettings++;
+                        line = "BOX64_MAXCPU=4 # NEX prefix bootstrap";
+                    }
+                }
+            }
+
+            patched.append(line);
+            if (index + 1 < lines.length) patched.append('\\n');
+        }
+
+        if (wineSections != 1 || wine64Sections != 1 ||
+                wineMaxCpuSettings != 1 || wine64MaxCpuSettings != 1) {
+            throw new java.io.IOException(
+                    "Struktur [wine]/[wine64] BOX64_MAXCPU di rcfile tidak sesuai; " +
+                    "bootstrap dibatalkan agar profil CPU tidak diam-diam tertimpa.");
+        }
+
+        File bootstrapConfig = new File(
+                rootfsPath, "tmp/nex-box64-bootstrap.box64rc");
+        try (java.io.FileOutputStream output =
+                     new java.io.FileOutputStream(bootstrapConfig, false)) {
+            output.write(patched.toString().getBytes(
+                    java.nio.charset.StandardCharsets.UTF_8));
+            output.flush();
+        }
+        if (!bootstrapConfig.isFile() || bootstrapConfig.length() == 0L) {
+            throw new java.io.IOException("Gagal menulis Box64 bootstrap rcfile.");
+        }
+        return bootstrapConfig;
+    }
+
     private void startDesktopSession() {
         try {
             sessionLogFile = new File(getFilesDir(), "nex-session.log");
@@ -240,9 +304,15 @@ public final class NexDesktopActivity extends Activity {
             // Prefix creation is a burst of Wine child processes. Use a conservative
             // CPU-count hint only for bootstrap; the selected game keeps the user's
             // normal BOX64_MAXCPU setting after wineboot completes.
+            File bootstrapRcFile = prepareBootstrapBox64Rc(rootfsPath);
             String[][] bootEnvironment = withEnvironmentOverride(
                     safeNames, safeValues, "BOX64_MAXCPU", "4");
-            appendSessionLog("[NEX] Wine prefix bootstrap profile: BOX64_MAXCPU=4; game profile is unchanged.");
+            bootEnvironment = withEnvironmentOverride(
+                    bootEnvironment[0], bootEnvironment[1],
+                    "BOX64_RCFILE", "/tmp/nex-box64-bootstrap.box64rc");
+            appendSessionLog("[NEX][BOX64] Bootstrap rcfile=" +
+                    bootstrapRcFile.getAbsolutePath() +
+                    "; [wine]/[wine64] BOX64_MAXCPU=4; system rcfile and game profile stay unchanged.");
             appendMemorySnapshot("before-wineboot");
 
             // A newly created prefix is only an empty directory. Initialize it to
@@ -548,8 +618,11 @@ public final class NexDesktopActivity extends Activity {
                     appendSessionLog("[NEX] wineboot exited: code=" + boot.exitCode +
                             " signal=" + boot.terminationSignal);
                     if (boot.exitCode == 137 || boot.terminationSignal == 9) {
-                        statusView.setText("Wineboot dihentikan paksa (SIGKILL/137). " +
-                                "Tekanan memori mungkin terjadi, tetapi belum terkonfirmasi. Tekan LOG.");
+                        appendSessionLog("[NEX][WINE] PRoot reports guest vpid 1 ended by SIGKILL " +
+                                "(wineboot exit 137). This exit code does not identify who sent SIGKILL; " +
+                                "the Android global free-memory snapshot cannot prove or exclude a per-app/cgroup OOM.");
+                        statusView.setText("Wineboot menerima SIGKILL (137). Sumber belum diketahui; " +
+                                "log lifecycle dan memori tersedia lewat LOG.");
                     } else {
                         statusView.setText("Wineboot gagal · exit " + boot.exitCode +
                                 " · signal " + boot.terminationSignal +
@@ -605,8 +678,14 @@ public final class NexDesktopActivity extends Activity {
 
     private void terminateProcess(long handle) {
         if (handle == 0L) return;
-        NexBridge.terminateProcess(handle);
+        boolean requested = NexBridge.terminateProcess(handle);
         NexBridge.ProcessStatus result = NexBridge.waitForProcess(handle, 1200L);
+        appendSessionLog("[NEX][LIFECYCLE] onDestroy cleanup: SIGTERM requested=" +
+                requested + " completed=" + result.completed() +
+                " exit=" + result.exitCode + " signal=" + result.terminationSignal +
+                " errno=" + result.systemError +
+                (result.completed() ? "" :
+                        "; this cleanup path did not send SIGKILL after the 1200ms wait."));
         if (result.completed()) NexBridge.destroyProcess(handle);
     }
 
@@ -663,6 +742,10 @@ public final class NexDesktopActivity extends Activity {
     protected void onDestroy() {
         handler.removeCallbacks(pollProcess);
         handler.removeCallbacks(memoryDiagnostics);
+        appendSessionLog("[NEX][LIFECYCLE] NexDesktopActivity.onDestroy; bootHandleActive=" +
+                (prefixInitHandle != 0L) + " shellHandleActive=" +
+                (desktopShellHandle != 0L) + " gameHandleActive=" +
+                (processHandle != 0L));
         terminateProcess(prefixInitHandle);
         terminateProcess(processHandle);
         terminateProcess(desktopShellHandle);
