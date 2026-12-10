@@ -1,7 +1,11 @@
 package com.suisuisui.nex;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -15,6 +19,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.winlator.renderer.ViewTransformation;
 import com.winlator.widget.XServerView;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xconnector.XConnectorEpoll;
@@ -59,6 +64,7 @@ public final class NexDesktopActivity extends Activity {
     private XServerView xServerView;
     private XConnectorEpoll connector;
     private TextView statusView;
+    private TextView telemetryView;
     private boolean leftButtonDown;
     private int lastReportedWindowCount = -1;
 
@@ -75,6 +81,32 @@ public final class NexDesktopActivity extends Activity {
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
+    private final Runnable telemetryUpdate = new Runnable() {
+        @Override
+        public void run() {
+            if (telemetryView == null || isFinishing() || isDestroyed()) return;
+            float fps = xServerView == null ? 0.0f :
+                    xServerView.getRenderer().getFramesPerSecond();
+            Intent battery = registerReceiver(
+                    null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            int rawTemperature = battery == null ? -1 :
+                    battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+            String temperature = rawTemperature >= 0
+                    ? (rawTemperature / 10) + "°C" : "--";
+            telemetryView.setText(String.format(
+                    java.util.Locale.US, "FPS %.1f   BAT_TEMP %s", fps, temperature));
+            handler.postDelayed(this, 1000L);
+        }
+    };
+
+    private GradientDrawable hudBackground(int color) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(14));
+        drawable.setStroke(dp(1), Color.argb(72, 255, 255, 255));
+        return drawable;
+    }
+
 
     @Override
     protected void onCreate(Bundle state) {
@@ -96,91 +128,141 @@ public final class NexDesktopActivity extends Activity {
     }
 
     private void buildDisplayUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(9, 13, 19));
-
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(12), dp(4), dp(8), dp(4));
-        toolbar.setBackgroundColor(Color.rgb(19, 28, 38));
-
-        TextView title = new TextView(this);
-        title.setText("NEX DESKTOP");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(14);
-        title.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
-        toolbar.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1f));
-
-        statusView = new TextView(this);
-        statusView.setText("Menyiapkan X Server...");
-        statusView.setTextColor(Color.rgb(155, 178, 190));
-        statusView.setTextSize(11);
-        toolbar.addView(statusView);
-
-        Button copyLog = new Button(this);
-        copyLog.setText("LOG");
-        copyLog.setAllCaps(false);
-        copyLog.setTextSize(10);
-        copyLog.setOnClickListener(view -> copySessionLog());
-        toolbar.addView(copyLog, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
-
-        Button close = new Button(this);
-        close.setText("Tutup");
-        close.setAllCaps(false);
-        close.setTextSize(12);
-        close.setOnClickListener(view -> finish());
-        toolbar.addView(close, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
-
-        root.addView(toolbar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-
-        FrameLayout displayFrame = new FrameLayout(this);
-        root.addView(displayFrame, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
         setContentView(root);
 
         android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
         int requestedWidth = getIntent().getIntExtra(EXTRA_DISPLAY_WIDTH, 0);
         int requestedHeight = getIntent().getIntExtra(EXTRA_DISPLAY_HEIGHT, 0);
         int width = requestedWidth > 0 ? requestedWidth : metrics.widthPixels;
-        int height = requestedHeight > 0 ? requestedHeight : metrics.heightPixels - dp(48);
+        int height = requestedHeight > 0 ? requestedHeight : metrics.heightPixels;
         width = Math.max(ScreenInfo.MIN_WIDTH, Math.min(width, 1920));
         height = Math.max(ScreenInfo.MIN_HEIGHT, Math.min(height, 1200));
+
         xServer = new XServer(this, new ScreenInfo(width, height));
         xServer.setWindowFocusController((className, handle) -> { });
         xServerView = new XServerView(this, xServer);
         xServer.setRenderer(xServerView.getRenderer());
-        displayFrame.addView(xServerView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(xServerView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
         xServerView.setFocusable(true);
         xServerView.setFocusableInTouchMode(true);
         xServerView.requestFocus();
         xServerView.setOnTouchListener(this::onDisplayTouch);
+
+        // Keep the guest desktop unobstructed. Diagnostics and session controls
+        // float above the X11 canvas instead of consuming a permanent toolbar row.
+        statusView = new TextView(this);
+        statusView.setText("Menyiapkan desktop Windows...");
+        statusView.setTextColor(Color.WHITE);
+        statusView.setTextSize(10);
+        statusView.setPadding(dp(10), dp(6), dp(10), dp(6));
+        statusView.setBackground(hudBackground(Color.argb(205, 10, 14, 20)));
+        FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP | android.view.Gravity.START);
+        statusParams.setMargins(dp(8), dp(8), dp(8), 0);
+        root.addView(statusView, statusParams);
+
+        telemetryView = new TextView(this);
+        telemetryView.setText("FPS --   BAT_TEMP --");
+        telemetryView.setTextColor(Color.WHITE);
+        telemetryView.setTextSize(11);
+        telemetryView.setTypeface(android.graphics.Typeface.MONOSPACE,
+                android.graphics.Typeface.BOLD);
+        telemetryView.setPadding(dp(12), dp(6), dp(12), dp(6));
+        telemetryView.setBackground(hudBackground(Color.argb(205, 10, 14, 20)));
+        FrameLayout.LayoutParams telemetryParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+        telemetryParams.topMargin = dp(6);
+        root.addView(telemetryView, telemetryParams);
+
+        TextView menuButton = new TextView(this);
+        menuButton.setText("⋮");
+        menuButton.setGravity(android.view.Gravity.CENTER);
+        menuButton.setTextColor(Color.WHITE);
+        menuButton.setTextSize(22);
+        menuButton.setBackground(hudBackground(Color.argb(205, 10, 14, 20)));
+        FrameLayout.LayoutParams menuParams = new FrameLayout.LayoutParams(
+                dp(40), dp(40),
+                android.view.Gravity.TOP | android.view.Gravity.END);
+        menuParams.setMargins(0, dp(6), dp(8), 0);
+        root.addView(menuButton, menuParams);
+        menuButton.setOnClickListener(view -> {
+            android.widget.PopupMenu menu = new android.widget.PopupMenu(this, menuButton);
+            menu.getMenu().add("Salin diagnostik").setOnMenuItemClickListener(item -> {
+                copySessionLog();
+                return true;
+            });
+            menu.getMenu().add("Tutup desktop").setOnMenuItemClickListener(item -> {
+                finish();
+                return true;
+            });
+            menu.show();
+        });
+    }
+
+    private boolean mapDisplayTouch(MotionEvent event, int[] guestPoint) {
+        if (xServer == null || xServerView == null ||
+                xServerView.getWidth() <= 0 || xServerView.getHeight() <= 0) {
+            return false;
+        }
+
+        ViewTransformation transform = xServerView.getRenderer().viewTransformation;
+        float contentWidth = transform.viewWidth;
+        float contentHeight = transform.viewHeight;
+        float offsetX = transform.viewOffsetX;
+        float offsetY = transform.viewOffsetY;
+
+        // GLRenderer letterboxes the guest surface to preserve its aspect ratio.
+        // Fall back to the same fit calculation until its first surface callback.
+        if (contentWidth <= 0.0f || contentHeight <= 0.0f) {
+            float scale = Math.min(
+                    xServerView.getWidth() / (float) xServer.screenInfo.width,
+                    xServerView.getHeight() / (float) xServer.screenInfo.height);
+            contentWidth = xServer.screenInfo.width * scale;
+            contentHeight = xServer.screenInfo.height * scale;
+            offsetX = (xServerView.getWidth() - contentWidth) * 0.5f;
+            offsetY = (xServerView.getHeight() - contentHeight) * 0.5f;
+        }
+
+        float localX = event.getX() - offsetX;
+        float localY = event.getY() - offsetY;
+        boolean inside = localX >= 0.0f && localY >= 0.0f &&
+                localX < contentWidth && localY < contentHeight;
+
+        guestPoint[0] = Math.max(0, Math.min(xServer.screenInfo.width - 1,
+                Math.round(localX * xServer.screenInfo.width / contentWidth)));
+        guestPoint[1] = Math.max(0, Math.min(xServer.screenInfo.height - 1,
+                Math.round(localY * xServer.screenInfo.height / contentHeight)));
+        return inside;
     }
 
     private boolean onDisplayTouch(View view, MotionEvent event) {
         if (xServer == null) return false;
-        int x = Math.round(event.getX() * xServer.screenInfo.width /
-                Math.max(1, view.getWidth()));
-        int y = Math.round(event.getY() * xServer.screenInfo.height /
-                Math.max(1, view.getHeight()));
+        int[] point = new int[2];
+        boolean insideGuestSurface = mapDisplayTouch(event, point);
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                xServer.injectPointerMove(x, y);
+                if (!insideGuestSurface) return true;
+                xServer.injectPointerMove(point[0], point[1]);
                 xServer.injectPointerButtonPress(Pointer.Button.BUTTON_LEFT);
                 leftButtonDown = true;
                 return true;
             case MotionEvent.ACTION_MOVE:
-                xServer.injectPointerMove(x, y);
+                if (leftButtonDown || insideGuestSurface) {
+                    xServer.injectPointerMove(point[0], point[1]);
+                }
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                xServer.injectPointerMove(x, y);
                 if (leftButtonDown) {
+                    xServer.injectPointerMove(point[0], point[1]);
                     xServer.injectPointerButtonRelease(Pointer.Button.BUTTON_LEFT);
                     leftButtonDown = false;
                 }
@@ -730,10 +812,13 @@ public final class NexDesktopActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (xServerView != null) xServerView.onResume();
+        handler.removeCallbacks(telemetryUpdate);
+        handler.post(telemetryUpdate);
     }
 
     @Override
     protected void onPause() {
+        handler.removeCallbacks(telemetryUpdate);
         if (xServerView != null) xServerView.onPause();
         super.onPause();
     }
@@ -742,6 +827,7 @@ public final class NexDesktopActivity extends Activity {
     protected void onDestroy() {
         handler.removeCallbacks(pollProcess);
         handler.removeCallbacks(memoryDiagnostics);
+        handler.removeCallbacks(telemetryUpdate);
         appendSessionLog("[NEX][LIFECYCLE] NexDesktopActivity.onDestroy; bootHandleActive=" +
                 (prefixInitHandle != 0L) + " shellHandleActive=" +
                 (desktopShellHandle != 0L) + " gameHandleActive=" +
