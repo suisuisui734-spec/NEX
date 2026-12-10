@@ -310,10 +310,10 @@ public final class NexDesktopActivity extends Activity {
             }
         });
         fallback.addView(copy);
-        Button copy = new Button(this);
-        copy.setText("Salin diagnostik lengkap");
-        copy.setOnClickListener(view -> copySessionLog());
-        fallback.addView(copy);
+        Button copyDiagnostics = new Button(this);
+        copyDiagnostics.setText("Salin diagnostik lengkap");
+        copyDiagnostics.setOnClickListener(view -> copySessionLog());
+        fallback.addView(copyDiagnostics);
         Button close = new Button(this);
         close.setText("Kembali");
         close.setOnClickListener(view -> finish());
