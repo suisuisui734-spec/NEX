@@ -8,7 +8,7 @@ import subprocess
 
 PINNED_COMMIT = "f8a211ce7fd776de9a2642b45d166016876eaa86"
 PACKAGES = ("xserver", "xconnector", "renderer", "math")
-CORE_FILES = ("Bitmask.java", "Callback.java", "ImageUtils.java")
+CORE_FILES = ("Bitmask.java", "Callback.java", "ImageUtils.java", "CursorLocker.java")
 NATIVE_SOURCES = (
     "drawable.c", "gpu_image.c", "gpu_helper.c", "sysvshared_memory.c",
     "xconnector_epoll.c", "xinput_stream.c", "xoutput_stream.c",
