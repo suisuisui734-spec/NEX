@@ -16,6 +16,13 @@ NATIVE_SOURCES = (
     "xconnector_epoll.c", "xinput_stream.c", "xoutput_stream.c",
     "arrays.c", "ring_buffer.c", "wine_registry_editor.c",
 )
+GLADIO_SOURCES = (
+    "main.c", "gl_context.c", "gl_renderer.c", "request_handler.c",
+    "shader_material.c", "shader_converter.c", "gl_formats.c",
+    "gl_texture.c", "attrib_stack.c", "gl_query.c",
+    "compressed_texture.c", "arb_program.c", "gl_buffer.c",
+    "gl_vao.c", "gl_framebuffer.c",
+)
 
 def fail(message: str) -> None:
     raise SystemExit("ERROR: " + message)
@@ -162,6 +169,7 @@ def main() -> None:
         text = path.read_text(encoding="utf-8")
         text = text.replace("import androidx.collection.ArrayMap;", "import android.util.ArrayMap;")
         text = text.replace('System.loadLibrary("winlator")', 'System.loadLibrary("nex_xserver")')
+        text = text.replace('System.loadLibrary("gladiorenderer")', 'System.loadLibrary("nex_xserver")')
         if path.name == "GLRenderer.java":
             text = text.replace("import com.winlator.R;", "import com.suisuisui.nex.R;")
         write(path, text)
@@ -210,6 +218,29 @@ public final class UnixSocketConfig {
         if not (native_dst / "src" / name).is_file():
             fail("Missing required native source: " + name)
 
+    # GLXExtension loads the GLadio GLES renderer at class initialization.
+    # Compile it into libnex_xserver.so rather than leaving its native bridge
+    # as an unbuilt Winlator-only library.
+    gladio_src = cpp.parent / "gladiorenderer"
+    vortek_include_src = cpp.parent / "vortekrenderer" / "include"
+    if not gladio_src.is_dir() or not vortek_include_src.is_dir():
+        fail("Pinned GLadio renderer or Vortek headers are missing.")
+    gladio_dst = repo / "android/gladiorenderer"
+    if gladio_dst.exists():
+        shutil.rmtree(gladio_dst)
+    shutil.copytree(gladio_src, gladio_dst)
+    vortek_dst = repo / "android/vortekrenderer"
+    if vortek_dst.exists():
+        shutil.rmtree(vortek_dst)
+    (vortek_dst / "include").parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(vortek_include_src, vortek_dst / "include")
+    for name in GLADIO_SOURCES:
+        if not (gladio_dst / "src" / name).is_file():
+            fail("Missing required GLadio source: " + name)
+    if not (gladio_dst / "src/main.c").read_text(encoding="utf-8").count(
+            "Java_com_winlator_xserver_extensions_GLXExtension_") == 4:
+        fail("GLadio JNI bridge does not expose all four GLX entry points.")
+
     # Upstream time_utils.h uses clock_gettime/nanosleep but only includes sys/time.h.
     time_header = native_dst / "include/time_utils.h"
     time_text = time_header.read_text(encoding="utf-8")
@@ -250,7 +281,10 @@ public final class UnixSocketConfig {
         for token in forbidden:
             if token in source:
                 fail(f"Unresolved Winlator host dependency {token} in {path}")
-    print("NEX X Server sources prepared from pinned Winlator-App commit " + PINNED_COMMIT)
+    glx_extension = dst / "xserver/extensions/GLXExtension.java"
+    if not glx_extension.is_file() or 'System.loadLibrary("nex_xserver")' not in glx_extension.read_text(encoding="utf-8"):
+        fail("GLXExtension is not configured to load the packaged NEX native library.")
+    print("NEX X Server and GLX GLES renderer sources prepared from pinned Winlator-App commit " + PINNED_COMMIT)
 
 if __name__ == "__main__":
     main()
