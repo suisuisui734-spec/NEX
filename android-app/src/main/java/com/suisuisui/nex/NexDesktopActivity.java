@@ -41,6 +41,7 @@ public final class NexDesktopActivity extends Activity {
     public static final String EXTRA_PREFIX_ARCH = "nex.prefix.arch";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private long desktopShellHandle;
     private long processHandle;
     private XServer xServer;
     private XServerView xServerView;
@@ -173,31 +174,61 @@ public final class NexDesktopActivity extends Activity {
             connector.setCanReceiveAncillaryMessages(true);
             connector.start();
 
-            statusView.setText("X Server aktif · memulai Wine...");
-            String[] args = getIntent().getStringArrayExtra(EXTRA_ARGUMENTS);
             String[] names = getIntent().getStringArrayExtra(EXTRA_ENV_NAMES);
             String[] values = getIntent().getStringArrayExtra(EXTRA_ENV_VALUES);
-            NexBridge.ProotLaunchResult launch = NexBridge.launchProot(
+            String[] safeNames = names == null ? new String[0] : names;
+            String[] safeValues = values == null ? new String[0] : values;
+            String workdir = required(EXTRA_WORKDIR);
+            int architecture = getIntent().getIntExtra(EXTRA_PREFIX_ARCH, 1);
+            String socketPath = socketDirectory.getAbsolutePath();
+
+            statusView.setText("X Server aktif · menyiapkan desktop Wine...");
+            NexBridge.ProotLaunchResult shell = NexBridge.launchProot(
                     required(EXTRA_PROOT), rootfsPath, required(EXTRA_BOX64),
                     required(EXTRA_WINE), required(EXTRA_PREFIX),
-                    required(EXTRA_EXECUTABLE), required(EXTRA_WORKDIR),
-                    socketDirectory.getAbsolutePath(),
-                    args == null ? new String[0] : args,
-                    names == null ? new String[0] : names,
-                    values == null ? new String[0] : values,
-                    getIntent().getIntExtra(EXTRA_PREFIX_ARCH, 1));
-            if (!launch.success()) {
-                statusView.setText("Peluncuran gagal · kode " + launch.launchError +
-                        " · errno " + launch.systemError);
-                return;
+                    "wine:explorer.exe", workdir, socketPath,
+                    new String[] {"/desktop=NEX," + xServer.screenInfo.width +
+                            "x" + xServer.screenInfo.height},
+                    safeNames, safeValues, architecture);
+            if (shell.success()) {
+                desktopShellHandle = shell.handle;
+                statusView.setText("Wine Explorer aktif · memulai game...");
+            } else {
+                statusView.setText("Shell Explorer gagal dimulai (kode " +
+                        shell.launchError + ", errno " + shell.systemError +
+                        "). Tetap mencoba menjalankan game...");
             }
-            processHandle = launch.handle;
-            statusView.setText("Desktop aktif · menunggu jendela game...");
-            handler.postDelayed(pollProcess, 1500L);
+
+            handler.postDelayed(() -> launchGameProcess(
+                    rootfsPath, workdir, socketPath, safeNames, safeValues, architecture),
+                    shell.success() ? 900L : 100L);
         } catch (Exception error) {
             statusView.setText("Desktop gagal dimulai: " +
                     (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
         }
+    }
+
+    private void launchGameProcess(String rootfsPath, String workdir, String socketPath,
+                                   String[] names, String[] values, int architecture) {
+        if (isFinishing() || isDestroyed()) return;
+        NexBridge.ProotLaunchResult launch = NexBridge.launchProot(
+                required(EXTRA_PROOT), rootfsPath, required(EXTRA_BOX64),
+                required(EXTRA_WINE), required(EXTRA_PREFIX),
+                required(EXTRA_EXECUTABLE), workdir, socketPath,
+                getIntent().getStringArrayExtra(EXTRA_ARGUMENTS) == null
+                        ? new String[0] : getIntent().getStringArrayExtra(EXTRA_ARGUMENTS),
+                names, values, architecture);
+        if (!launch.success()) {
+            statusView.setText("Game gagal diluncurkan · kode " + launch.launchError +
+                    " · errno " + launch.systemError);
+            scheduleProcessPoll();
+            return;
+        }
+        processHandle = launch.handle;
+        statusView.setText(desktopShellHandle != 0L
+                ? "Desktop Wine aktif · game sedang dimulai..."
+                : "X Server aktif · game sedang dimulai...");
+        scheduleProcessPoll();
     }
 
     private String required(String key) {
@@ -208,26 +239,52 @@ public final class NexDesktopActivity extends Activity {
         return value;
     }
 
-    private void pollProcess() {
-        if (processHandle == 0L) return;
-        NexBridge.ProcessStatus status = NexBridge.pollProcess(processHandle);
-        if (status.running()) {
-            handler.postDelayed(pollProcess, 1500L);
-        } else if (status.completed()) {
-            statusView.setText("Proses game berhenti · exit " + status.exitCode +
-                    " · signal " + status.terminationSignal);
-            releaseProcess();
-        } else {
-            statusView.setText("Status proses gagal diperiksa · errno " + status.systemError);
+    private void scheduleProcessPoll() {
+        handler.removeCallbacks(pollProcess);
+        if (desktopShellHandle != 0L || processHandle != 0L) {
+            handler.postDelayed(pollProcess, 1200L);
         }
     }
 
-    private void releaseProcess() {
-        handler.removeCallbacks(pollProcess);
-        if (processHandle != 0L) {
-            NexBridge.destroyProcess(processHandle);
-            processHandle = 0L;
+    private void pollProcess() {
+        boolean anyRunning = false;
+        if (desktopShellHandle != 0L) {
+            NexBridge.ProcessStatus shell = NexBridge.pollProcess(desktopShellHandle);
+            if (shell.running()) {
+                anyRunning = true;
+            } else if (shell.completed()) {
+                NexBridge.destroyProcess(desktopShellHandle);
+                desktopShellHandle = 0L;
+                statusView.setText("Shell Wine berhenti · exit " + shell.exitCode +
+                        " · signal " + shell.terminationSignal);
+            } else {
+                anyRunning = true;
+                statusView.setText("Status shell gagal diperiksa · errno " + shell.systemError);
+            }
         }
+        if (processHandle != 0L) {
+            NexBridge.ProcessStatus game = NexBridge.pollProcess(processHandle);
+            if (game.running()) {
+                anyRunning = true;
+            } else if (game.completed()) {
+                NexBridge.destroyProcess(processHandle);
+                processHandle = 0L;
+                statusView.setText("Game berhenti · exit " + game.exitCode +
+                        " · signal " + game.terminationSignal);
+            } else {
+                anyRunning = true;
+                statusView.setText("Status game gagal diperiksa · errno " + game.systemError);
+            }
+        }
+        handler.removeCallbacks(pollProcess);
+        if (anyRunning) handler.postDelayed(pollProcess, 1500L);
+    }
+
+    private void terminateProcess(long handle) {
+        if (handle == 0L) return;
+        NexBridge.terminateProcess(handle);
+        NexBridge.ProcessStatus result = NexBridge.waitForProcess(handle, 1200L);
+        if (result.completed()) NexBridge.destroyProcess(handle);
     }
 
     private XKeycode mapKey(int code) {
@@ -282,10 +339,10 @@ public final class NexDesktopActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(pollProcess);
-        if (processHandle != 0L) {
-            NexBridge.terminateProcess(processHandle);
-            releaseProcess();
-        }
+        terminateProcess(processHandle);
+        terminateProcess(desktopShellHandle);
+        processHandle = 0L;
+        desktopShellHandle = 0L;
         if (connector != null) {
             connector.destroy();
             connector = null;
