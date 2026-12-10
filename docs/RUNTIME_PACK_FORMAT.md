@@ -72,7 +72,7 @@ Owner/group IDs, device nodes, FIFOs, sockets, capabilities, extended attributes
 
 The archive contains one root `manifest.json` and only declared objects. Paths must be canonical, relative POSIX paths. Absolute paths, drive letters, backslashes, dot/dot-dot segments, duplicate or colliding paths, undeclared files, duplicate ZIP entries and ZIP-level symlink entries are rejected.
 
-The Android installer verifies an independently supplied archive SHA-256 before opening the ZIP, validates manifest and target metadata, checks every object hash, then checks PRoot (AArch64), Box64 (AArch64) and Wine (x86_64) ELF entrypoints. It extracts into app-private staging storage and publishes the version directory only after all checks pass.
+The Android installer verifies an independently supplied archive SHA-256 before opening the ZIP, validates manifest and target metadata, checks every object hash, then checks PRoot (AArch64), Box64 (AArch64) and Wine (x86_64) ELF entrypoints. Before publishing the staging directory, it also validates the ARM64 glibc loader, x86_64 glibc loader, Box64 configuration/support libraries, Wine x86_64 Unix libraries, the required i386/x86_64 WoW64 PE builtin modules, guest mount directories and writable `/tmp`. The same layout preflight runs again immediately before an Android desktop/game session. These checks catch missing files and broken package layouts; they do not prove syscall, driver or game compatibility on a physical device.
 
 The archive digest must be supplied separately through a trusted release channel. A checksum inside an untrusted archive cannot authenticate its publisher. NEX does not yet have a signed runtime catalog.
 
