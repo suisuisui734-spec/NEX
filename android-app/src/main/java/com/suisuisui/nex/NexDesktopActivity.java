@@ -627,6 +627,20 @@ public final class NexDesktopActivity extends Activity {
             throw new java.io.IOException("Folder dosdevices berada di luar Wine prefix.");
         }
 
+        File rootfs = new File(sessionRootfsPath).getCanonicalFile();
+        if (!rootfs.isDirectory()) {
+            throw new java.io.IOException("Linux rootfs tidak ditemukan.");
+        }
+        File mountRoot = new File(rootfs, "mnt");
+        if (!mountRoot.exists() && !mountRoot.mkdirs()) {
+            throw new java.io.IOException("Tidak bisa menyiapkan folder /mnt pada rootfs.");
+        }
+        File canonicalMountRoot = mountRoot.getCanonicalFile();
+        if (!canonicalMountRoot.isDirectory() ||
+                !canonicalMountRoot.getPath().startsWith(rootfs.getPath() + File.separator)) {
+            throw new java.io.IOException("Mount root /mnt berada di luar Linux rootfs.");
+        }
+
         java.util.HashMap<String, String> mappings = new java.util.HashMap<>();
         for (int index = 0; index < sessionDriveHostPaths.length; index++) {
             String letter = sessionDriveLetters[index] == null ? "" :
@@ -646,6 +660,19 @@ public final class NexDesktopActivity extends Activity {
             }
             if (mappings.put(letter, folder.getPath()) != null) {
                 throw new java.io.IOException("Huruf drive " + letter + ": duplikat.");
+            }
+            File mountPoint = new File(canonicalMountRoot,
+                    "nex-drive-" + letter.toLowerCase(java.util.Locale.ROOT));
+            if (!mountPoint.exists() && !mountPoint.mkdirs()) {
+                throw new java.io.IOException("Tidak bisa membuat mount point untuk " +
+                        letter + ":.");
+            }
+            File canonicalMountPoint = mountPoint.getCanonicalFile();
+            if (!canonicalMountPoint.isDirectory() ||
+                    !canonicalMountPoint.getPath().startsWith(
+                            canonicalMountRoot.getPath() + File.separator)) {
+                throw new java.io.IOException("Mount point " + letter +
+                        ": berada di luar rootfs /mnt.");
             }
         }
 
