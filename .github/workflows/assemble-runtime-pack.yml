@@ -91,13 +91,13 @@ jobs:
           output = subprocess.check_output(
               ["readelf", "-l", str(wine)], text=True, stderr=subprocess.STDOUT
           )
-          match = re.search(r"Requesting program interpreter:\\s*(.*?)\\]", output)
+          match = re.search(r"Requesting program interpreter:\s*(.*?)\]", output)
 
           def is_x86_64_elf(path):
               try:
                   with path.open("rb") as stream:
                       header = stream.read(20)
-                  return (len(header) >= 20 and header[:4] == b"\\x7fELF"
+                  return (len(header) >= 20 and header[:4] == b"\x7fELF"
                           and header[4] == 2 and header[5] == 1
                           and int.from_bytes(header[18:20], "little") == 62)
               except OSError:
@@ -149,14 +149,14 @@ jobs:
 
           mkdir -p "$GITHUB_WORKSPACE/build"
           set +e
-          sudo chroot "$STAGE/rootfs" /usr/bin/env -i \
+          sudo env -i \
             HOME=/root TMPDIR=/tmp PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
             BOX64_LOG=2 BOX64_NOBANNER=0 \
             BOX64_LD_LIBRARY_PATH=/usr/lib/box64-x86_64-linux-gnu:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib \
             BOX64_PATH=/opt/wine/bin:/usr/local/bin:/usr/bin:/bin \
             LD_LIBRARY_PATH=/opt/wine/lib:/opt/wine/lib/wine/x86_64-unix:/lib/x86_64-linux-gnu:/usr/lib/x86_64-linux-gnu \
             WINEDEBUG=-all \
-            /usr/local/bin/box64 /opt/wine/bin/wine --version \
+            chroot "$STAGE/rootfs" /usr/local/bin/box64 /opt/wine/bin/wine --version \
             2>&1 | tee "$GITHUB_WORKSPACE/build/nex-wine-box64-smoke.txt"
           SMOKE_STATUS=${PIPESTATUS[0]}
           set -e
