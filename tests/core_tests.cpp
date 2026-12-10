@@ -185,18 +185,26 @@ int main() {
     const auto game_directory = proot_base / "game";
     std::filesystem::create_directories(rootfs / "usr/local/bin");
     std::filesystem::create_directories(rootfs / "opt/wine/bin");
+    std::filesystem::create_directories(rootfs / "lib");
+    std::filesystem::create_directories(rootfs / "tmp");
     std::filesystem::create_directories(prefix_directory);
     std::filesystem::create_directories(game_directory);
     const auto box64_fixture = rootfs / "usr/local/bin/box64";
     const auto wine_fixture = rootfs / "opt/wine/bin/wine64";
+    const auto arm64_loader_fixture = rootfs / "lib/ld-linux-aarch64.so.1";
     std::filesystem::copy_file("/bin/true", box64_fixture);
     std::filesystem::copy_file("/bin/true", wine_fixture);
+    std::filesystem::copy_file("/bin/true", arm64_loader_fixture);
     std::filesystem::permissions(
         box64_fixture, std::filesystem::perms::owner_all |
         std::filesystem::perms::group_read | std::filesystem::perms::group_exec |
         std::filesystem::perms::others_read | std::filesystem::perms::others_exec);
     std::filesystem::permissions(
         wine_fixture, std::filesystem::perms::owner_all |
+        std::filesystem::perms::group_read | std::filesystem::perms::group_exec |
+        std::filesystem::perms::others_read | std::filesystem::perms::others_exec);
+    std::filesystem::permissions(
+        arm64_loader_fixture, std::filesystem::perms::owner_all |
         std::filesystem::perms::group_read | std::filesystem::perms::group_exec |
         std::filesystem::perms::others_read | std::filesystem::perms::others_exec);
     const auto game_executable = game_directory / "Game With Spaces.exe";
