@@ -23,6 +23,11 @@ enum class ProotLaunchError : unsigned char {
     RootfsLoaderNotFound
 };
 
+struct ProotDriveMapping {
+    char drive_letter{'D'};
+    std::string host_path;
+};
+
 struct ProotLaunchConfig {
     std::string proot_path;
     std::string rootfs_path;
@@ -36,6 +41,7 @@ struct ProotLaunchConfig {
     PrefixArchitecture prefix_architecture{PrefixArchitecture::Win64};
     std::vector<std::string> game_arguments;
     std::vector<ProcessEnvironmentVariable> environment_overrides;
+    std::vector<ProotDriveMapping> drive_mappings;
 };
 
 struct ProotLaunchPlan {
