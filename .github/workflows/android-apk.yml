@@ -11,6 +11,8 @@ on:
       - 'android/**'
       - 'include/**'
       - 'src/**'
+  pull_request:
+    branches: [main]
     paths:
       - 'CMakeLists.txt'
       - 'settings.gradle.kts'
@@ -20,10 +22,7 @@ on:
       - 'android/**'
       - 'include/**'
       - 'src/**'
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-
 jobs:
   android-apk:
     runs-on: ubuntu-latest

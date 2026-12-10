@@ -8,16 +8,15 @@ on:
       - 'include/**'
       - 'src/**'
       - 'android/**'
+  pull_request:
+    branches: [main]
     paths:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'include/**'
       - 'src/**'
       - 'android/**'
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-
 jobs:
   android-arm64:
     runs-on: ubuntu-latest

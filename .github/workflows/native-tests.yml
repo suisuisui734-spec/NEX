@@ -8,16 +8,15 @@ on:
       - 'include/**'
       - 'src/**'
       - 'tests/**'
+  pull_request:
+    branches: [main]
     paths:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'include/**'
       - 'src/**'
       - 'tests/**'
-  pull_request:
-    branches: [main]
   workflow_dispatch:
-
 jobs:
   host-tests:
     runs-on: ubuntu-latest
