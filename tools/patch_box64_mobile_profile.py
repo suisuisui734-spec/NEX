@@ -52,20 +52,20 @@ def patch_text(source: str, max_cpu: int = 8) -> str:
         match = SECTION_RE.match(line)
         if match:
             if current in TARGET_SECTIONS and current not in inserted:
-                output.append(f"BOX64_MAXCPU={max_cpu} ; NEX ARM64 mobile profile")
+                output.append(f"BOX64_MAXCPU={max_cpu} # NEX ARM64 mobile profile")
                 inserted.add(current)
             current = match.group(1).strip().lower()
             output.append(line)
             continue
 
         if current in TARGET_SECTIONS and SETTING_RE.match(line):
-            output.append(f"BOX64_MAXCPU={max_cpu} ; NEX ARM64 mobile profile")
+            output.append(f"BOX64_MAXCPU={max_cpu} # NEX ARM64 mobile profile")
             inserted.add(current)
         else:
             output.append(line)
 
     if current in TARGET_SECTIONS and current not in inserted:
-        output.append(f"BOX64_MAXCPU={max_cpu} ; NEX ARM64 mobile profile")
+        output.append(f"BOX64_MAXCPU={max_cpu} # NEX ARM64 mobile profile")
         inserted.add(current)
 
     if inserted != set(TARGET_SECTIONS):
