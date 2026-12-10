@@ -91,6 +91,8 @@ public final class MainActivity extends Activity {
     private String selectedRuntimePackName = "";
     private TextView runtimeInstalledView;
     private TextView gameLibraryStatus;
+    private TextView containerStatusView;
+    private ContainerManager containerManager;
     private TextView launchStatusView;
     private Button addGameButton;
     private Button desktopButton;
@@ -305,6 +307,25 @@ public final class MainActivity extends Activity {
         addGameButton.setOnClickListener(view -> chooseGameFolder());
         restoreGameLibrary();
 
+        containerManager = new ContainerManager(this);
+        LinearLayout containerCard = card(content);
+        containerCard.addView(text("CONTAINERS", 11, COLOR_ACCENT, true));
+        addGap(containerCard, 5);
+        containerCard.addView(text("Profil lingkungan Windows", 19, COLOR_TEXT, true));
+        addGap(containerCard, 4);
+        containerStatusView = text("", 12, COLOR_MUTED, false);
+        containerCard.addView(containerStatusView);
+        addGap(containerCard, 10);
+        Button switchContainerButton = addFullButton(containerCard, "Pilih Container", false);
+        switchContainerButton.setOnClickListener(view -> showContainerPicker());
+        addGap(containerCard, 8);
+        Button createContainerButton = addFullButton(containerCard, "+ Buat Container", true);
+        createContainerButton.setOnClickListener(view -> showCreateContainerDialog());
+        addGap(containerCard, 8);
+        Button removeContainerButton = addFullButton(containerCard, "Hapus Profil Aktif", false);
+        removeContainerButton.setOnClickListener(view -> removeActiveContainer());
+        updateContainerStatus();
+
         prefixPath = hiddenPathField();
         gamePath = hiddenPathField();
         workingDirectory = hiddenPathField();
@@ -360,6 +381,75 @@ public final class MainActivity extends Activity {
         restoreUserSettings();
         updateLaunchControls();
         initializeNex();
+    }
+
+
+    private void updateContainerStatus() {
+        if (containerManager == null || containerStatusView == null) return;
+        ContainerManager.Profile profile = containerManager.getActive();
+        containerStatusView.setText(profile.name + "  •  " + profile.box64Preset +
+                "  •  " + profile.width + "×" + profile.height +
+                "\\nWine prefix: " + profile.prefixPath);
+    }
+
+    private void showContainerPicker() {
+        java.util.List<ContainerManager.Profile> profiles = containerManager.list();
+        String[] names = new String[profiles.size()];
+        int selected = 0;
+        String activeId = containerManager.getActive().id;
+        for (int i = 0; i < profiles.size(); i++) {
+            names[i] = profiles.get(i).name;
+            if (profiles.get(i).id.equals(activeId)) selected = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Pilih Container")
+                .setSingleChoiceItems(names, selected, (dialog, which) -> {
+                    containerManager.setActive(profiles.get(which).id);
+                    updateContainerStatus();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
+    private void showCreateContainerDialog() {
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Nama container");
+        new AlertDialog.Builder(this)
+                .setTitle("Buat Container Baru")
+                .setMessage("Container baru mendapat Wine prefix terpisah. Runtime Pack tetap digunakan bersama.")
+                .setView(name)
+                .setPositiveButton("Buat", (dialog, which) -> {
+                    ContainerManager.Profile created = containerManager.create(name.getText().toString());
+                    if (created == null) {
+                        setExecutionStatus("Container gagal dibuat: prefix tidak dapat disiapkan.");
+                    } else {
+                        updateContainerStatus();
+                        setExecutionStatus("Container " + created.name + " dibuat. Prefix masih perlu diinisialisasi Wine pada peluncuran pertama.");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void removeActiveContainer() {
+        ContainerManager.Profile active = containerManager.getActive();
+        if (containerManager.list().size() <= 1) {
+            setExecutionStatus("Minimal satu container harus dipertahankan.");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Hapus " + active.name + "?")
+                .setMessage("Profil akan dihapus dari daftar. File Wine prefix tidak dihapus agar data tetap aman.")
+                .setPositiveButton("Hapus Profil", (dialog, which) -> {
+                    if (containerManager.remove(active.id)) {
+                        updateContainerStatus();
+                        setExecutionStatus("Profil dihapus. Prefix lama tetap tersimpan.");
+                    }
+                })
+                .setNegativeButton("Batal", null)
+                .show();
     }
 
     private boolean isRuntimeInstalled() {
@@ -669,10 +759,11 @@ public final class MainActivity extends Activity {
             setExecutionStatus("Runtime Pack belum siap. Pasang Runtime Pack terlebih dahulu.");
             return;
         }
-        String prefix = createGamePrefixPath(game.name + "-" +
-                Integer.toHexString(game.executable.hashCode()));
-        if (prefix.isEmpty()) {
-            setExecutionStatus("Tidak bisa membuat Wine prefix untuk game ini.");
+        ContainerManager.Profile profile = containerManager.getActive();
+        String prefix = profile.prefixPath;
+        File prefixDirectory = new File(prefix);
+        if (!prefixDirectory.isDirectory() && !prefixDirectory.mkdirs()) {
+            setExecutionStatus("Tidak bisa menyiapkan Wine prefix container aktif.");
             return;
         }
         prefixPath.setText(prefix);
@@ -687,9 +778,11 @@ public final class MainActivity extends Activity {
             setExecutionStatus("Runtime Pack belum siap. Pasang Runtime Pack terlebih dahulu.");
             return;
         }
-        String prefix = createGamePrefixPath("NEX-Desktop");
-        if (prefix.isEmpty()) {
-            setExecutionStatus("Tidak bisa membuat Wine prefix desktop.");
+        ContainerManager.Profile profile = containerManager.getActive();
+        String prefix = profile.prefixPath;
+        File prefixDirectory = new File(prefix);
+        if (!prefixDirectory.isDirectory() && !prefixDirectory.mkdirs()) {
+            setExecutionStatus("Tidak bisa menyiapkan Wine prefix container aktif.");
             return;
         }
         prefixPath.setText(prefix);
