@@ -49,6 +49,8 @@ cp -a "${ROOTFS_BUILD}/rootfs" "$ROOTFS"
 mkdir -p "$ROOTFS/etc" "$ROOTFS/usr/local/bin" "$ROOTFS/usr/lib"
 cp -a "${OLD_ROOTFS}/usr/local/bin/box64" "$ROOTFS/usr/local/bin/"
 cp -a "${OLD_ROOTFS}/etc/box64.box64rc" "$ROOTFS/etc/"
+python3 tools/patch_box64_mobile_profile.py "$ROOTFS/etc/box64.box64rc" \
+  --max-cpu 8 | tee "$OUTPUT_DIR/mobile-box64-profile.txt"
 cp -a "${OLD_ROOTFS}/usr/lib/box64-x86_64-linux-gnu" "$ROOTFS/usr/lib/"
 
 # The new ARM64 rootfs must contain the native libraries Box64 reports missing.
@@ -97,6 +99,8 @@ set -e
 [[ "$SMOKE_STATUS" -eq 0 ]] || fail "Wine through Box64 exited with status $SMOKE_STATUS."
 grep -Fq 'wine-11.0' "$OUTPUT_DIR/wine-box64-smoke.txt" ||
   fail "Wine version smoke test did not report Wine 11.0."
+grep -Fq 'emulating 8 cores' "$OUTPUT_DIR/wine-box64-smoke.txt" ||
+  fail "Box64 did not apply the NEX eight-core Wine profile."
 
 # Record the refreshed runtime package with actual filesystem objects and metadata.
 python3 - "$OUTPUT_DIR/runtime-pack-descriptor.json" \
@@ -113,7 +117,7 @@ with open(wine_path, encoding="utf-8") as f:
     wine = json.load(f)
 descriptor = {
     "pack_id": "nex-android-arm64",
-    "version": "0.13.3",
+    "version": "0.13.4",
     "target": {
         "os": "android", "abi": "arm64-v8a", "host_libc": "bionic",
         "runtime_libc": "glibc", "min_api": 26
@@ -128,7 +132,7 @@ descriptor = {
         },
         {
             "id": "rootfs", "kind": "linux-glibc-rootfs",
-            "version": "bookworm-20261210-font-stack-box64-0.4.5",
+            "version": "bookworm-20261210-font-stack-box64-0.4.5-mobilecpu8",
             "required": True, "execution": "rootfs-data", "root": "rootfs"
         },
         {
@@ -153,13 +157,13 @@ PY
 python3 tools/runtime_pack.py build \
   --descriptor "$OUTPUT_DIR/runtime-pack-descriptor.json" \
   --root "$STAGE" \
-  --output "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-fontstack.nexpak" \
+  --output "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-mobilecpu8.nexpak" \
   | tee "$OUTPUT_DIR/runtime-pack-build-report.txt"
-DIGEST="$(sha256sum "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-fontstack.nexpak" | awk '{print $1}')"
-printf '%s  %s\n' "$DIGEST" "nex-android-arm64-wine11-wow64-fontstack.nexpak" \
-  > "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-fontstack.nexpak.sha256"
+DIGEST="$(sha256sum "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-mobilecpu8.nexpak" | awk '{print $1}')"
+printf '%s  %s\n' "$DIGEST" "nex-android-arm64-wine11-wow64-mobilecpu8.nexpak" \
+  > "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-mobilecpu8.nexpak.sha256"
 python3 tools/runtime_pack.py verify \
-  --package "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-fontstack.nexpak" \
+  --package "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-mobilecpu8.nexpak" \
   --expected-sha256 "$DIGEST" | tee "$OUTPUT_DIR/runtime-pack-verify-report.txt"
 
 sha256sum "$ROOTFS/usr/lib/aarch64-linux-gnu/libfreetype.so.6" \
@@ -167,6 +171,6 @@ sha256sum "$ROOTFS/usr/lib/aarch64-linux-gnu/libfreetype.so.6" \
   "$ROOTFS/usr/lib/aarch64-linux-gnu/libXxf86vm.so.1" \
   > "$OUTPUT_DIR/native-library-checksums.txt"
 
-printf 'Refreshed NEX runtime pack created successfully.\n'
-printf 'Package: %s\n' "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-fontstack.nexpak"
+printf 'Refreshed NEX runtime pack 0.13.4 created successfully.\n'
+printf 'Package: %s\n' "$OUTPUT_DIR/nex-android-arm64-wine11-wow64-mobilecpu8.nexpak"
 printf 'SHA-256: %s\n' "$DIGEST"
