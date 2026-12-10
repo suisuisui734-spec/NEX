@@ -347,6 +347,8 @@ public final class MainActivity extends Activity {
         launchButton = addFullButton(executionCard, "Jalankan melalui PRoot", true);
         pollButton = addFullButton(executionCard, "Periksa proses", false);
         stopButton = addFullButton(executionCard, "Hentikan proses", false);
+        pollButton.setVisibility(View.GONE);
+        stopButton.setVisibility(View.GONE);
         pollButton.setEnabled(false);
         stopButton.setEnabled(false);
 
@@ -681,7 +683,7 @@ public final class MainActivity extends Activity {
         prefixPath.setText(prefix);
         gamePath.setText(game.executable);
         workingDirectory.setText(game.root);
-        setExecutionStatus("Wine menyiapkan prefix pada peluncuran pertama.");
+        setExecutionStatus("Membuka desktop NEX...");
         launchGame();
     }
 
@@ -903,15 +905,19 @@ public final class MainActivity extends Activity {
     }
 
     private void launchGame() {
-        if (runtimePackInProgress || processHandle != 0L) {
-            setExecutionStatus("Selesaikan proses yang sedang berjalan terlebih dahulu.");
+        if (runtimePackInProgress) {
+            setExecutionStatus("Pemasangan Runtime Pack masih berlangsung.");
             return;
         }
         String prefix = prefixPath.getText().toString().trim();
         String executable = gamePath.getText().toString().trim();
         String workdir = workingDirectory.getText().toString().trim();
+        if (!isRuntimeInstalled()) {
+            setExecutionStatus("Runtime Pack belum lengkap.");
+            return;
+        }
         if (prefix.isEmpty() || executable.isEmpty() || workdir.isEmpty()) {
-            setExecutionStatus("Pilih game dan Wine prefix yang valid.");
+            setExecutionStatus("Game atau folder kerja belum dipilih.");
             return;
         }
         File prefixDirectory = new File(prefix);
@@ -919,13 +925,6 @@ public final class MainActivity extends Activity {
             setExecutionStatus("Tidak bisa membuat folder Wine prefix.");
             return;
         }
-        if (!prefixDirectory.isDirectory()) {
-            setExecutionStatus("Lokasi Wine prefix bukan folder.");
-            return;
-        }
-        String[][] environment = parseEnvironment();
-        if (environment == null) return;
-
         String box64Guest = guestPathFromRootfs(
                 rootfsPath.getText().toString().trim(),
                 box64Path.getText().toString().trim());
@@ -933,27 +932,31 @@ public final class MainActivity extends Activity {
                 rootfsPath.getText().toString().trim(),
                 winePath.getText().toString().trim());
         if (box64Guest == null || wineGuest == null) {
-            setExecutionStatus("Runtime PRoot/Box64/Wine belum siap.");
+            setExecutionStatus("Path Box64/Wine tidak cocok dengan Runtime Pack.");
             return;
         }
+        String[][] environment = parseEnvironment();
+        if (environment == null) return;
 
-        setExecutionStatus("Memulai PRoot → Box64 → Wine...");
-        NexBridge.ProotLaunchResult launched = NexBridge.launchProot(
-                prootPath.getText().toString().trim(),
-                rootfsPath.getText().toString().trim(),
-                box64Guest, wineGuest, prefix, executable, workdir,
-                parseLines(gameArguments), environment[0], environment[1],
+        Intent intent = new Intent(this, NexDesktopActivity.class);
+        intent.putExtra(NexDesktopActivity.EXTRA_PROOT, prootPath.getText().toString().trim());
+        intent.putExtra(NexDesktopActivity.EXTRA_ROOTFS, rootfsPath.getText().toString().trim());
+        intent.putExtra(NexDesktopActivity.EXTRA_BOX64, box64Guest);
+        intent.putExtra(NexDesktopActivity.EXTRA_WINE, wineGuest);
+        intent.putExtra(NexDesktopActivity.EXTRA_PREFIX, prefix);
+        intent.putExtra(NexDesktopActivity.EXTRA_EXECUTABLE, executable);
+        intent.putExtra(NexDesktopActivity.EXTRA_WORKDIR, workdir);
+        intent.putExtra(NexDesktopActivity.EXTRA_ARGUMENTS, parseLines(gameArguments));
+        intent.putExtra(NexDesktopActivity.EXTRA_ENV_NAMES, environment[0]);
+        intent.putExtra(NexDesktopActivity.EXTRA_ENV_VALUES, environment[1]);
+        intent.putExtra(NexDesktopActivity.EXTRA_PREFIX_ARCH,
                 prefixArchitecture.getSelectedItemPosition());
-        if (!launched.success()) {
-            setExecutionStatus("Peluncuran gagal — " + launchErrorName(launched.launchError) +
-                    " (kode " + launched.launchError + ", errno " + launched.systemError + ").");
-            return;
+        setExecutionStatus("Desktop NEX dibuka. Game dimulai setelah X Server aktif.");
+        try {
+            startActivity(intent);
+        } catch (RuntimeException error) {
+            setExecutionStatus("Tidak bisa membuka Desktop NEX: " + error.getMessage());
         }
-        processHandle = launched.handle;
-        setExecutionStatus("PRoot aktif. Memeriksa proses Wine/game...");
-        mainHandler.removeCallbacks(processPollRunnable);
-        mainHandler.postDelayed(processPollRunnable, 1200L);
-        updateLaunchControls();
     }
 
     private String launchErrorName(int code) {
