@@ -73,8 +73,12 @@ public final class NexDesktopActivity extends Activity {
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
-        buildDisplayUi();
-        startDesktopSession();
+        try {
+            buildDisplayUi();
+            startDesktopSession();
+        } catch (Throwable error) {
+            reportStartupFailure(error);
+        }
     }
 
     private void buildDisplayUi() {
@@ -207,10 +211,66 @@ public final class NexDesktopActivity extends Activity {
             }
             prefixInitHandle = boot.handle;
             scheduleProcessPoll();
-        } catch (Exception error) {
-            statusView.setText("Desktop gagal dimulai: " +
-                    (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
+        } catch (Throwable error) {
+            reportStartupFailure(error);
         }
+    }
+
+    private void reportStartupFailure(Throwable error) {
+        StringBuilder report = new StringBuilder();
+        report.append("NEX Desktop startup failure\\n");
+        report.append("SDK: ").append(android.os.Build.VERSION.SDK_INT).append('\\n');
+        report.append("Device: ").append(android.os.Build.MANUFACTURER).append(' ')
+                .append(android.os.Build.MODEL).append('\\n');
+        report.append("Error: ").append(error.getClass().getName()).append(": ")
+                .append(String.valueOf(error.getMessage())).append('\\n');
+        for (StackTraceElement frame : error.getStackTrace()) {
+            report.append("  at ").append(frame.toString()).append('\\n');
+        }
+        try {
+            java.io.File log = new java.io.File(getFilesDir(), "nex-desktop-crash.txt");
+            try (java.io.FileOutputStream output = new java.io.FileOutputStream(log, true)) {
+                output.write(report.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                output.write('\\n');
+            }
+        } catch (Throwable ignored) {
+            android.util.Log.e("NEX-DESKTOP", "Unable to save startup report", ignored);
+        }
+
+        android.util.Log.e("NEX-DESKTOP", report.toString(), error);
+        LinearLayout fallback = new LinearLayout(this);
+        fallback.setOrientation(LinearLayout.VERTICAL);
+        fallback.setPadding(dp(20), dp(20), dp(20), dp(20));
+        fallback.setBackgroundColor(Color.rgb(9, 13, 19));
+        TextView heading = new TextView(this);
+        heading.setText("Desktop gagal dibuka");
+        heading.setTextColor(Color.WHITE);
+        heading.setTextSize(20);
+        fallback.addView(heading);
+        TextView detail = new TextView(this);
+        detail.setText(error.getClass().getSimpleName() + ": " +
+                String.valueOf(error.getMessage()) +
+                "\\n\\nLaporan tersimpan: files/nex-desktop-crash.txt");
+        detail.setTextColor(Color.rgb(220, 225, 232));
+        detail.setTextSize(13);
+        fallback.addView(detail);
+        Button copy = new Button(this);
+        copy.setText("Salin laporan error");
+        copy.setOnClickListener(view -> {
+            android.content.ClipboardManager clipboard =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "NEX crash report", report.toString()));
+                android.widget.Toast.makeText(this, "Laporan disalin", android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        fallback.addView(copy);
+        Button close = new Button(this);
+        close.setText("Kembali");
+        close.setOnClickListener(view -> finish());
+        fallback.addView(close);
+        setContentView(fallback);
     }
 
     private void startExplorerAndGame() {
