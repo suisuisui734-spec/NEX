@@ -103,6 +103,33 @@ jobs:
               except OSError:
                   return False
 
+          def resolve_guest_elf(path):
+              """Resolve Linux guest absolute symlinks inside rootfs, not on the runner."""
+              candidate = pathlib.Path(os.path.normpath(str(path)))
+              for _ in range(40):
+                  if not candidate.is_relative_to(root):
+                      return None
+                  try:
+                      if not candidate.parent.resolve(strict=False).is_relative_to(root):
+                          return None
+                      if candidate.is_symlink():
+                          link = os.readlink(candidate)
+                          candidate = (
+                              root / link.lstrip("/")
+                              if os.path.isabs(link)
+                              else candidate.parent / link
+                          )
+                          candidate = pathlib.Path(os.path.normpath(str(candidate)))
+                          continue
+                      if candidate.is_file():
+                          resolved = candidate.resolve()
+                          if resolved.is_relative_to(root) and is_x86_64_elf(resolved):
+                              return resolved
+                      return None
+                  except OSError:
+                      return None
+              raise SystemExit("Symlink loop while resolving guest ELF path: " + str(path))
+
           if not match:
               print("Wine ELF has no PT_INTERP entry; no interpreter shim is needed.")
           else:
@@ -111,10 +138,12 @@ jobs:
                       or ".." in pathlib.PurePosixPath(interpreter).parts):
                   raise SystemExit("Wine ELF declares an unsafe PT_INTERP path: " + interpreter)
               destination = root / interpreter.lstrip("/")
-              if destination.exists():
-                  if not is_x86_64_elf(destination.resolve()):
-                      raise SystemExit("Existing Wine interpreter path is not an x86_64 ELF: " + str(destination))
-                  print("Wine interpreter already present:", interpreter)
+
+              # Absolute symlink targets in a Linux rootfs are guest paths. Path.exists()
+              # on the runner incorrectly follows them from the runner's /, not root/.
+              existing = resolve_guest_elf(destination)
+              if existing is not None:
+                  print("Wine PT_INTERP already resolves inside guest rootfs:", interpreter, "->", existing.relative_to(root))
               else:
                   name = pathlib.PurePosixPath(interpreter).name
                   candidates = [
@@ -124,27 +153,46 @@ jobs:
                   ]
                   candidates.extend(
                       path for path in root.rglob(name)
-                      if path not in candidates and path.is_file()
+                      if path not in candidates
                   )
                   source = next(
-                      (p.resolve() for p in candidates
-                       if p.exists() and is_x86_64_elf(p.resolve())),
+                      (resolved for path in candidates
+                       if (resolved := resolve_guest_elf(path)) is not None),
                       None
                   )
                   if source is None:
                       raise SystemExit(
-                          "The x86_64 PT_INTERP loader is missing from the existing Wine/rootfs artifacts: "
+                          "The x86_64 PT_INTERP loader is missing or invalid in the existing Wine/rootfs artifacts: "
                           + interpreter
                       )
                   if not source.is_relative_to(root):
                       raise SystemExit("Resolved x86_64 interpreter escapes the guest rootfs.")
-                  destination.parent.mkdir(parents=True, exist_ok=True)
+
+                  # Only replace a broken symlink whose target remains inside this rootfs.
+                  # Never overwrite a regular file or a link that escapes the guest tree.
                   if os.path.lexists(destination):
-                      raise SystemExit("Refusing to replace an existing PT_INTERP path: " + str(destination))
-                  destination.symlink_to(os.path.relpath(source, destination.parent))
-                  if not is_x86_64_elf(destination.resolve()):
+                      if not destination.is_symlink():
+                          raise SystemExit("Refusing to replace a non-symlink PT_INTERP object: " + str(destination))
+                      old_link = os.readlink(destination)
+                      old_target = (
+                          root / old_link.lstrip("/")
+                          if os.path.isabs(old_link)
+                          else destination.parent / old_link
+                      )
+                      old_target = pathlib.Path(os.path.normpath(str(old_target)))
+                      if not old_target.is_relative_to(root):
+                          raise SystemExit("Refusing to replace a PT_INTERP symlink that escapes the guest rootfs.")
+                      destination.unlink()
+
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  physical_parent = destination.parent.resolve()
+                  if not physical_parent.is_relative_to(root):
+                      raise SystemExit("PT_INTERP parent escapes the guest rootfs.")
+                  destination.symlink_to(os.path.relpath(source, physical_parent))
+                  verified = resolve_guest_elf(destination)
+                  if verified is None:
                       raise SystemExit("Created Wine PT_INTERP link does not resolve to an x86_64 ELF.")
-                  print("Created guest-only Wine interpreter link:", interpreter, "->", source.relative_to(root))
+                  print("Created guest-only Wine interpreter link:", interpreter, "->", verified.relative_to(root))
           PY
 
           mkdir -p "$GITHUB_WORKSPACE/build"
