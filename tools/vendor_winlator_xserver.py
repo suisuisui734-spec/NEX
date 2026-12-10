@@ -105,23 +105,19 @@ def main() -> None:
     # normal X11 pointer events and make the unsupported relative branch inert.
     input_manager = dst / "xserver/InputDeviceManager.java"
     text = input_manager.read_text(encoding="utf-8")
-    text = text.replace("import com.winlator.winhandler.MouseEventFlags;\\n", "")
-    text = text.replace("import com.winlator.winhandler.WinHandler;\\n", "")
-    text = text.replace(
-        "        if (xServer.isRelativeMouseMovement()) {\\n"
-        "            WinHandler winHandler = xServer.getWinHandler();\\n"
-        "            int wheelDelta = button == Pointer.Button.BUTTON_SCROLL_UP ? MOUSE_WHEEL_DELTA : (button == Pointer.Button.BUTTON_SCROLL_DOWN ? -MOUSE_WHEEL_DELTA : 0);\\n"
-        "            winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, true), 0, 0, wheelDelta);\\n"
-        "        }",
-        "        if (xServer.isRelativeMouseMovement()) return;"
-    )
-    text = text.replace(
-        "        if (xServer.isRelativeMouseMovement()) {\\n"
-        "            WinHandler winHandler = xServer.getWinHandler();\\n"
-        "            winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, false), 0, 0, 0);\\n"
-        "        }",
-        "        if (xServer.isRelativeMouseMovement()) return;"
-    )
+    text = text.replace("import com.winlator.winhandler.MouseEventFlags;", "")
+    text = text.replace("import com.winlator.winhandler.WinHandler;", "")
+    press_branch = """        if (xServer.isRelativeMouseMovement()) {
+            WinHandler winHandler = xServer.getWinHandler();
+            int wheelDelta = button == Pointer.Button.BUTTON_SCROLL_UP ? MOUSE_WHEEL_DELTA : (button == Pointer.Button.BUTTON_SCROLL_DOWN ? -MOUSE_WHEEL_DELTA : 0);
+            winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, true), 0, 0, wheelDelta);
+        }"""
+    release_branch = """        if (xServer.isRelativeMouseMovement()) {
+            WinHandler winHandler = xServer.getWinHandler();
+            winHandler.mouseEvent(MouseEventFlags.getFlagFor(button, false), 0, 0, 0);
+        }"""
+    text = text.replace(press_branch, "        if (xServer.isRelativeMouseMovement()) return;")
+    text = text.replace(release_branch, "        if (xServer.isRelativeMouseMovement()) return;")
     if "WinHandler" in text or "MouseEventFlags" in text:
         fail("InputDeviceManager still requires WinHandler.")
     write(input_manager, text)
