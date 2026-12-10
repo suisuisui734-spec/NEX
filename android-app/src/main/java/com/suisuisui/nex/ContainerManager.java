@@ -44,9 +44,28 @@ public final class ContainerManager {
             graphicsDriver = value.optString("graphics", "AUTO");
             dxWrapper = value.optString("dx", "AUTO");
             audioDriver = value.optString("audio", "PULSE");
-            width = Math.max(640, value.optInt("width", 1280));
-            height = Math.max(360, value.optInt("height", 720));
+            int storedWidth = value.optInt("width", 1280);
+            int storedHeight = value.optInt("height", 720);
+            if ((storedWidth == 0 && storedHeight == 0) ||
+                    (storedWidth == 1280 && storedHeight == 720) ||
+                    (storedWidth == 1024 && storedHeight == 768) ||
+                    (storedWidth == 960 && storedHeight == 540)) {
+                width = storedWidth;
+                height = storedHeight;
+            } else {
+                width = 1280;
+                height = 720;
+            }
             environment = value.optString("environment", "");
+        }
+
+        public int box64MaxCpu() {
+            switch (box64Preset) {
+                case "STABILITY": return 2;
+                case "PERFORMANCE": return 6;
+                case "BALANCED":
+                default: return 4;
+            }
         }
 
         JSONObject toJson() throws JSONException {
@@ -146,6 +165,39 @@ public final class ContainerManager {
         } catch (JSONException error) {
             return null;
         }
+    }
+
+    public synchronized boolean updateSettings(
+            String id, String requestedName, String box64Preset,
+            int width, int height) {
+        String name = requestedName == null ? "" : requestedName.trim();
+        if (name.isEmpty() || name.length() > 40) return false;
+        if (!"STABILITY".equals(box64Preset) &&
+                !"BALANCED".equals(box64Preset) &&
+                !"PERFORMANCE".equals(box64Preset)) return false;
+        boolean validResolution =
+                (width == 0 && height == 0) ||
+                (width == 1280 && height == 720) ||
+                (width == 1024 && height == 768) ||
+                (width == 960 && height == 540);
+        if (!validResolution) return false;
+
+        JSONArray values = readProfiles();
+        for (int i = 0; i < values.length(); i++) {
+            JSONObject item = values.optJSONObject(i);
+            if (item == null || !id.equals(item.optString("id", ""))) continue;
+            try {
+                item.put("name", name);
+                item.put("box64", box64Preset);
+                item.put("width", width);
+                item.put("height", height);
+                writeProfiles(values);
+                return true;
+            } catch (JSONException error) {
+                return false;
+            }
+        }
+        return false;
     }
 
     public synchronized boolean setActive(String id) {
