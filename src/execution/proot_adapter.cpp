@@ -179,13 +179,16 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         return plan;
     }
 
-    const auto separator = game_executable.find_last_of('/');
-    const std::string executable_directory =
-        separator == 0U ? "/" : game_executable.substr(0U, separator);
-    if (executable_directory != game_directory) {
+    const std::string game_directory_prefix =
+        game_directory == "/" ? "/" : game_directory + "/";
+    if (game_executable.size() < game_directory_prefix.size() ||
+        game_executable.compare(0U, game_directory_prefix.size(),
+                                game_directory_prefix) != 0) {
         plan.error = ProotLaunchError::GameExecutableNotFound;
         return plan;
     }
+    const std::string relative_executable =
+        game_executable.substr(game_directory_prefix.size());
 
     if (rootfs.find(':') != std::string::npos ||
         prefix.find(':') != std::string::npos ||
@@ -232,7 +235,7 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         "-w", "/mnt/nex-game",
         config.box64_guest_path,
         config.wine_guest_path,
-        "/mnt/nex-game/" + game_executable.substr(separator + 1U)
+        "/mnt/nex-game/" + relative_executable
     };
     for (const auto& argument : config.game_arguments) {
         if (has_nul(argument)) {

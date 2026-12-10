@@ -17,7 +17,7 @@ The intended runtime chain is:
 5. Wine: an x86_64 Linux guest runtime running through Box64.
 6. Windows executable: loaded by Wine.
 
-A direct execve from the Android/Bionic process into a normal Linux/glibc Box64 binary is not a supported substitute for PRoot. The official Box64 compilation guide marks native Termux as experimental and says that build does not run Linux binaries. The Android app now launches an Android/Bionic PRoot executable using fork/execve, passes arguments without shell interpolation, binds the game folder and existing prefix, and maps them to stable guest paths. The chain is PRoot -> glibc rootfs -> Box64 -> Wine -> game EXE. The Android PRoot host component is built from pinned Termux/Bionic sources by CI. The launch bridge enables PRoot's Android `--ashmem-memfd` extension. The produced PRoot ELF is validated for ARM64 and Android's linker, but device execution and the complete Box64/Wine chain remain untested on hardware.
+A direct execve from the Android/Bionic process into a normal Linux/glibc Box64 binary is not a supported substitute for PRoot. The official Box64 compilation guide marks native Termux as experimental and says that build does not run Linux binaries. The Android app launches an Android/Bionic PRoot executable using fork/execve, passes arguments without shell interpolation, binds the selected game root and app-private Wine prefix, and maps an executable relative to the complete game root. The launcher imports the GitHub Actions artifact ZIP in one selection, creates a per-game Wine prefix directory, scans multiple EXE candidates and stores a multi-game library. The chain is PRoot -> glibc rootfs -> Box64 -> Wine -> game EXE. The Android PRoot host component is built from pinned Termux/Bionic sources by CI. The launch bridge enables PRoot's Android `--ashmem-memfd` extension. The produced PRoot ELF is validated for ARM64 and Android's linker, but device execution and the complete Box64/Wine chain remain untested on hardware.
 
 References:
 - https://github.com/ptitSeb/box64/blob/main/docs/COMPILE.md#for-termux
@@ -27,7 +27,7 @@ References:
 
 The existing POSIX Box64 process adapter remains useful for host-side integration tests and compatible Linux environments. It validates absolute paths, executable permissions, existing Wine prefixes and environment overrides, then starts a child using fork/execve without shell interpolation. It does not establish Android Wine compatibility and is not used for Android game execution.
 
-The prefix is not created or mutated. Prefix architecture is supplied as metadata. The Proton mode accepts a Wine ELF from a Proton distribution; it does not invoke the Proton launcher or reproduce Steam's environment.
+The app creates an empty prefix directory per game and passes it to Wine; Wine is expected to initialize it on first launch. Prefix architecture is supplied as metadata. The Proton mode accepts a Wine ELF from a Proton distribution; it does not invoke the Proton launcher or reproduce Steam's environment.
 
 ## Runtime Pack v2
 
@@ -43,7 +43,7 @@ Owner/group IDs, device nodes, FIFOs, sockets and other special filesystem objec
 
 ## Android path constraints
 
-The current sample UI accepts absolute host-side paths for future launch configuration. It does not convert Storage Access Framework content URIs into executable game paths or copy large game directories. Android scoped storage, PRoot bind mounts, SELinux and execution permissions need a dedicated implementation and on-device validation.
+The launcher uses Android's Storage Access Framework to select a game folder and resolves primary shared-storage document IDs to host paths. Cloud providers, removable-storage providers and protected Android/data locations are not supported by this path bridge. The complete selected game root is bind-mounted, allowing executables in subdirectories to access neighboring data files. Android storage access, PRoot bind mounts, SELinux and execution permissions still require on-device validation.
 
 ## Subsystems
 

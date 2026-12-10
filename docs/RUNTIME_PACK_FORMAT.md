@@ -80,10 +80,10 @@ The archive digest must be supplied separately through a trusted release channel
 
 The Android process adapter launches PRoot directly with an argv array and no shell. It binds:
 - `/dev`, `/proc` and `/sys`;
-- the selected host game directory to `/mnt/nex-game`;
-- the existing host Wine prefix to `/mnt/nex-prefix`.
+- the complete selected host game root to `/mnt/nex-game`;
+- the per-game app-private Wine prefix to `/mnt/nex-prefix`.
 
-It then runs the Box64 guest path, Wine guest path and `/mnt/nex-game/<game.exe>`. The guest environment sets `WINEPREFIX=/mnt/nex-prefix`, `WINEARCH`, `WINEDEBUG=-all`, `HOME=/root` and `TMPDIR=/tmp`. User overrides cannot replace the prefix or core isolation variables.
+It then runs Box64, Wine and the executable path relative to `/mnt/nex-game`, including nested paths such as `/mnt/nex-game/bin/game.exe`. This keeps sibling game data and DLLs visible. The launcher creates a prefix directory before first launch; Wine's first-run initialization still needs device validation. The guest environment sets `WINEPREFIX=/mnt/nex-prefix`, `WINEARCH`, `WINEDEBUG=-all`, `HOME=/root` and `TMPDIR=/tmp`. User overrides cannot replace the prefix or core isolation variables.
 
 The PRoot bridge and Android UI controls are implemented and covered by host tests/Android compilation. The CI workflow `NEX PRoot Android ARM64` also cross-builds the Termux Android/Bionic PRoot source port from pinned archives, statically links its build-time talloc and libandroid-shmem dependencies, and checks the output ELF class, machine, Android interpreter and dynamic dependency list. That artifact is only the PRoot host component; it is not a complete .nexpak. It does not include the Linux/glibc rootfs, Box64 or Wine, and it has not yet been installed and run on a physical device.
 
@@ -118,5 +118,5 @@ python tools/runtime_pack.py verify \
 - Maximum manifest size: 8 MiB; the manifest is serialized as compact UTF-8 JSON to fit full rootfs and Wine file inventories.
 - Required components: PRoot, rootfs, Box64 and Wine.
 - Install destination: app-private storage.
-- Not implemented: signed runtime catalog, download/update manager, prefix creation/repair, full Steam/Proton bootstrap, DXVK/VKD3D integration or Mali game validation.
+- Not implemented: signed runtime catalog, download/update manager, Wine prefix repair/reset, full Steam/Proton bootstrap, DXVK/VKD3D integration or Mali game validation. The artifact ZIP importer reads the .nexpak and matching .sha256 sidecar from the Actions artifact; that sidecar detects corruption but is not a publisher signature.
 - A matching checksum and ELF machine value are necessary but not sufficient for runtime compatibility.

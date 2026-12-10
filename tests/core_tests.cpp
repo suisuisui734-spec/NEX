@@ -232,6 +232,21 @@ int main() {
     require(proot_plan.environment_overrides.back().name == "DXVK_ASYNC",
             "PRoot keeps allowed caller environment overrides");
 
+    const auto nested_directory = game_directory / "bin";
+    std::filesystem::create_directories(nested_directory);
+    const auto nested_executable = nested_directory / "Nested Game.exe";
+    {
+        std::ofstream nested_file(nested_executable);
+        nested_file << "nested fixture";
+    }
+    proot_config.windows_executable = nested_executable.string();
+    const auto nested_plan = nex::build_proot_launch_plan(proot_config);
+    require(nested_plan.valid(),
+            "PRoot accepts an executable nested under the selected game root");
+    require(nested_plan.arguments[19] == "/mnt/nex-game/bin/Nested Game.exe",
+            "PRoot preserves the nested executable path under the bound game root");
+    proot_config.windows_executable = game_executable.string();
+
     proot_config.box64_guest_path = "/usr/local/bin/../box64";
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidPath,

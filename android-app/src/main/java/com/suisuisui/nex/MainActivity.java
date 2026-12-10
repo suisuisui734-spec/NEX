@@ -1,6 +1,7 @@
 package com.suisuisui.nex;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -32,12 +33,25 @@ import java.util.ArrayList;
 import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
+    private static final class GameEntry {
+        final String name;
+        final String executable;
+        final String root;
+
+        GameEntry(String name, String executable, String root) {
+            this.name = name;
+            this.executable = executable;
+            this.root = root;
+        }
+    }
+
     private static final int REQUEST_RUNTIME_PACK = 4102;
-    private static final int REQUEST_RUNTIME_CHECKSUM = 4103;
     private static final int REQUEST_GAME_FOLDER = 4104;
     private static final int REQUEST_STORAGE_PERMISSION = 4105;
     private static final String PREFS_RUNTIME = "nex_runtime_pack";
@@ -69,22 +83,16 @@ public final class MainActivity extends Activity {
 
     private Uri selectedRuntimePackUri;
     private String selectedRuntimePackName = "";
-    private String selectedRuntimeDigest = "";
-
     private TextView runtimeInstalledView;
     private TextView gameLibraryStatus;
     private Button addGameButton;
-    private Button playLibraryGameButton;
-    private String selectedGameExe = "";
-    private String selectedGameRoot = "";
-    private String selectedGameName = "";
+    private LinearLayout gameListContainer;
+    private final ArrayList<GameEntry> gameEntries = new ArrayList<>();
     private TextView packFileView;
-    private TextView checksumFileView;
     private TextView packStatusView;
     private TextView statusView;
 
     private Button choosePackButton;
-    private Button chooseChecksumButton;
     private Button installRuntimeButton;
     private Button cancelPackButton;
     private ProgressBar packProgressBar;
@@ -204,7 +212,7 @@ public final class MainActivity extends Activity {
 
         TextView brand = text("NEX", 30, COLOR_TEXT, true);
         content.addView(brand);
-        TextView subtitle = text("Windows runtime  •  Android ARM64", 14, COLOR_MUTED, false);
+        TextView subtitle = text("Windows games on Android", 14, COLOR_MUTED, false);
         content.addView(subtitle);
         addGap(content, 20);
 
@@ -214,7 +222,7 @@ public final class MainActivity extends Activity {
         runtimeCard.addView(text("Pasang Wine 11 + Box64", 20, COLOR_TEXT, true));
         addGap(runtimeCard, 5);
         runtimeCard.addView(text(
-                "Pilih dua file dari ZIP artefak Runtime Pack yang sudah diekstrak.",
+                "Pilih ZIP artefak NEX dari GitHub Actions. Tidak perlu diekstrak.",
                 13, COLOR_MUTED, false));
         addGap(runtimeCard, 14);
 
@@ -222,29 +230,10 @@ public final class MainActivity extends Activity {
         runtimeCard.addView(runtimeInstalledView);
         addGap(runtimeCard, 12);
 
-        LinearLayout fileRow = new LinearLayout(this);
-        fileRow.setOrientation(LinearLayout.HORIZONTAL);
-        runtimeCard.addView(fileRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        choosePackButton = button("Pilih .nexpak", false);
-        LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        leftParams.rightMargin = dp(5);
-        fileRow.addView(choosePackButton, leftParams);
-
-        chooseChecksumButton = button("Pilih .sha256", false);
-        LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        rightParams.leftMargin = dp(5);
-        fileRow.addView(chooseChecksumButton, rightParams);
-
-        addGap(runtimeCard, 10);
-        packFileView = text("Paket: belum dipilih", 12, COLOR_MUTED, false);
+        choosePackButton = addFullButton(runtimeCard, "Pilih ZIP Runtime Pack", false);
+        addGap(runtimeCard, 8);
+        packFileView = text("Belum ada ZIP yang dipilih", 12, COLOR_MUTED, false);
         runtimeCard.addView(packFileView);
-        addGap(runtimeCard, 5);
-        checksumFileView = text("Checksum: belum dipilih", 12, COLOR_MUTED, false);
-        runtimeCard.addView(checksumFileView);
         addGap(runtimeCard, 12);
 
         installRuntimeButton = addFullButton(runtimeCard, "Pasang Runtime Pack", true);
@@ -259,7 +248,7 @@ public final class MainActivity extends Activity {
         runtimeCard.addView(packProgressBar, progressParams);
 
         packStatusView = text(
-                "Unduh ZIP artefak dari GitHub Actions, ekstrak, lalu pilih kedua file di atas.",
+                "Unduh ZIP artefak NEX, lalu pilih ZIP tersebut di sini.",
                 12, COLOR_MUTED, false);
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -275,7 +264,6 @@ public final class MainActivity extends Activity {
         });
 
         choosePackButton.setOnClickListener(view -> chooseRuntimePack());
-        chooseChecksumButton.setOnClickListener(view -> chooseRuntimeChecksum());
         installRuntimeButton.setOnClickListener(view -> installRuntimePack());
 
         // Runtime paths are internal installation details, not fields users need to fill in.
@@ -287,26 +275,18 @@ public final class MainActivity extends Activity {
         updateRuntimeInstalledView();
 
         LinearLayout libraryCard = card(content);
-        libraryCard.addView(text("GAME LIBRARY", 11, COLOR_ACCENT, true));
+        libraryCard.addView(text("LIBRARY", 11, COLOR_ACCENT, true));
         addGap(libraryCard, 5);
-        libraryCard.addView(text("Game Windows", 21, COLOR_TEXT, true));
-        addGap(libraryCard, 8);
-        gameLibraryStatus = text("Belum ada game. Tambahkan folder game untuk memindai file EXE.", 13, COLOR_MUTED, false);
+        libraryCard.addView(text("Game Saya", 21, COLOR_TEXT, true));
+        addGap(libraryCard, 4);
+        gameLibraryStatus = text("Belum ada game.", 12, COLOR_MUTED, false);
         libraryCard.addView(gameLibraryStatus);
-        addGap(libraryCard, 12);
-        addGameButton = addFullButton(libraryCard, "+ Tambahkan folder game", false);
-        addGap(libraryCard, 8);
-        playLibraryGameButton = addFullButton(libraryCard, "PLAY", true);
-        playLibraryGameButton.setEnabled(false);
+        addGap(libraryCard, 10);
+        gameListContainer = verticalLayout();
+        libraryCard.addView(gameListContainer);
+        addGameButton = addFullButton(libraryCard, "+ Tambahkan Game", false);
         addGameButton.setOnClickListener(view -> chooseGameFolder());
-        playLibraryGameButton.setOnClickListener(view -> {
-            if (selectedGameExe.isEmpty()) return;
-            prefixPath.setText(createGamePrefixPath(selectedGameName));
-            gamePath.setText(selectedGameExe);
-            workingDirectory.setText(new File(selectedGameExe).getParent());
-            launchGame();
-        });
-        restoreSelectedGame();
+        restoreGameLibrary();
 
         advancedToggle = button("Pengaturan lanjutan  +", false);
         LinearLayout.LayoutParams advancedToggleParams = new LinearLayout.LayoutParams(
@@ -380,11 +360,15 @@ public final class MainActivity extends Activity {
         initializeNex();
     }
 
-    private void updateRuntimeInstalledView() {
-        boolean installed = isExecutableFile(prootPath.getText().toString()) &&
+    private boolean isRuntimeInstalled() {
+        return isExecutableFile(prootPath.getText().toString()) &&
                 new File(rootfsPath.getText().toString()).isDirectory() &&
                 isExecutableFile(box64Path.getText().toString()) &&
                 isExecutableFile(winePath.getText().toString());
+    }
+
+    private void updateRuntimeInstalledView() {
+        boolean installed = isRuntimeInstalled();
         runtimeInstalledView.setText(installed
                 ? "RUNTIME TERPASANG  •  PRoot + Box64 + Wine"
                 : "RUNTIME BELUM DIPASANG");
@@ -444,27 +428,30 @@ public final class MainActivity extends Activity {
     }
 
     private void scanGameFolder(Uri treeUri) {
-        gameLibraryStatus.setText("Memindai folder game...");
+        gameLibraryStatus.setText("Memindai folder...");
         addGameButton.setEnabled(false);
         runtimePackExecutor.execute(() -> {
-            String foundExe = "";
-            String foundName = "";
+            ArrayList<String> foundExecutables = new ArrayList<>();
             String rootPath = "";
             String failure = null;
             try {
                 String rootDocumentId = DocumentsContract.getTreeDocumentId(treeUri);
                 rootPath = primaryStoragePath(rootDocumentId);
                 if (rootPath == null) {
-                    throw new java.io.IOException("Pilih folder di penyimpanan internal utama, bukan penyedia cloud/SD pihak ketiga.");
+                    throw new java.io.IOException(
+                            "Pilih folder di penyimpanan internal utama perangkat.");
                 }
+                String canonicalRoot = new File(rootPath).getCanonicalPath();
                 ArrayDeque<String> pending = new ArrayDeque<>();
                 HashSet<String> visited = new HashSet<>();
                 pending.add(rootDocumentId);
                 int inspected = 0;
-                while (!pending.isEmpty() && inspected < 20000 && visited.size() < 512) {
+                while (!pending.isEmpty() && inspected < 20000 &&
+                        visited.size() < 512 && foundExecutables.size() < 50) {
                     String parentId = pending.removeFirst();
                     if (!visited.add(parentId)) continue;
-                    Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId);
+                    Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                            treeUri, parentId);
                     String[] projection = new String[] {
                             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -473,30 +460,37 @@ public final class MainActivity extends Activity {
                     try (Cursor cursor = getContentResolver().query(
                             childrenUri, projection, null, null, null)) {
                         if (cursor == null) continue;
-                        while (cursor.moveToNext() && inspected++ < 20000) {
+                        while (cursor.moveToNext() && inspected++ < 20000 &&
+                                foundExecutables.size() < 50) {
                             String documentId = cursor.getString(0);
                             String name = cursor.getString(1);
                             String mime = cursor.getString(2);
                             if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                                if (visited.size() + pending.size() < 512) pending.add(documentId);
-                            } else if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".exe")) {
+                                if (visited.size() + pending.size() < 512) {
+                                    pending.addLast(documentId);
+                                }
+                            } else if (name != null &&
+                                    name.toLowerCase(Locale.ROOT).endsWith(".exe")) {
                                 String path = primaryStoragePath(documentId);
                                 if (path != null) {
-                                    foundExe = path;
-                                    foundName = name;
-                                    break;
+                                    String canonicalExe = new File(path).getCanonicalPath();
+                                    if (canonicalExe.startsWith(canonicalRoot + File.separator) &&
+                                            !foundExecutables.contains(canonicalExe)) {
+                                        foundExecutables.add(canonicalExe);
+                                    }
                                 }
                             }
                         }
                     }
-                    if (!foundExe.isEmpty()) break;
                 }
-                if (foundExe.isEmpty()) failure = "Tidak menemukan file .exe di folder tersebut.";
+                if (foundExecutables.isEmpty()) {
+                    failure = "Tidak ada file .exe yang ditemukan di folder ini.";
+                }
             } catch (Exception error) {
-                failure = error.getMessage() == null ? "Folder tidak dapat dibaca." : error.getMessage();
+                failure = error.getMessage() == null
+                        ? "Folder tidak dapat dibaca." : error.getMessage();
             }
-            final String exe = foundExe;
-            final String name = foundName;
+            final ArrayList<String> executables = foundExecutables;
             final String root = rootPath;
             final String error = failure;
             runOnUiThread(() -> {
@@ -505,15 +499,23 @@ public final class MainActivity extends Activity {
                     gameLibraryStatus.setText(error);
                     return;
                 }
-                selectedGameExe = exe;
-                selectedGameRoot = root;
-                selectedGameName = name.replaceAll("(?i)\\.exe$", "");
-                getSharedPreferences("nex_game_library", MODE_PRIVATE).edit()
-                        .putString("exe", exe).putString("root", root)
-                        .putString("name", selectedGameName)
-                        .putString("tree", treeUri.toString()).apply();
-                gameLibraryStatus.setText(selectedGameName + "\n" + new File(exe).getParent());
-                playLibraryGameButton.setEnabled(true);
+                String[] labels = new String[executables.size()];
+                String absoluteRoot = new File(root).getAbsolutePath();
+                for (int i = 0; i < executables.size(); i++) {
+                    String path = executables.get(i);
+                    labels[i] = new File(path).getName() + "  ·  " +
+                            path.substring(absoluteRoot.length());
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Pilih file game")
+                        .setItems(labels, (dialog, which) -> {
+                            String exe = executables.get(which);
+                            String name = new File(exe).getName()
+                                    .replaceAll("(?i)\\.exe$", "");
+                            addGameEntry(new GameEntry(name, exe, root));
+                        })
+                        .setNegativeButton("Batal", null)
+                        .show();
             });
         });
     }
@@ -536,24 +538,140 @@ public final class MainActivity extends Activity {
         String safe = gameName == null ? "game" :
                 gameName.replaceAll("[^A-Za-z0-9._-]", "_");
         File prefix = new File(getFilesDir(), "prefixes/" + safe);
-        if (!prefix.exists()) prefix.mkdirs();
-        return prefix.getAbsolutePath();
+        if (!prefix.exists() && !prefix.mkdirs()) return "";
+        return prefix.isDirectory() ? prefix.getAbsolutePath() : "";
     }
 
-    private void restoreSelectedGame() {
-        android.content.SharedPreferences prefs =
-                getSharedPreferences("nex_game_library", MODE_PRIVATE);
-        String exe = prefs.getString("exe", "");
-        String root = prefs.getString("root", "");
-        String name = prefs.getString("name", "");
-        if (!exe.isEmpty() && new File(exe).isFile() && !root.isEmpty() &&
-                new File(root).isDirectory()) {
-            selectedGameExe = exe;
-            selectedGameRoot = root;
-            selectedGameName = name;
-            gameLibraryStatus.setText(name + "\n" + new File(exe).getParent());
-            playLibraryGameButton.setEnabled(true);
+    private void addGameEntry(GameEntry game) {
+        for (GameEntry existing : gameEntries) {
+            if (existing.executable.equals(game.executable)) {
+                gameLibraryStatus.setText("Game ini sudah ada di library.");
+                return;
+            }
         }
+        gameEntries.add(game);
+        saveGameLibrary();
+        renderGameLibrary();
+    }
+
+    private void removeGameEntry(int index) {
+        if (index < 0 || index >= gameEntries.size()) return;
+        gameEntries.remove(index);
+        saveGameLibrary();
+        renderGameLibrary();
+    }
+
+    private void saveGameLibrary() {
+        JSONArray values = new JSONArray();
+        for (GameEntry game : gameEntries) {
+            JSONObject item = new JSONObject();
+            try {
+                item.put("name", game.name);
+                item.put("executable", game.executable);
+                item.put("root", game.root);
+                values.put(item);
+            } catch (org.json.JSONException ignored) {
+                // Keep other valid library entries if one record cannot be serialized.
+            }
+        }
+        getSharedPreferences("nex_game_library", MODE_PRIVATE).edit()
+                .putString("games_json", values.toString()).apply();
+    }
+
+    private void restoreGameLibrary() {
+        SharedPreferences prefs = getSharedPreferences("nex_game_library", MODE_PRIVATE);
+        String saved = prefs.getString("games_json", "");
+        if (!saved.isEmpty()) {
+            try {
+                JSONArray values = new JSONArray(saved);
+                for (int i = 0; i < values.length(); i++) {
+                    JSONObject item = values.getJSONObject(i);
+                    String exe = item.optString("executable", "");
+                    String root = item.optString("root", "");
+                    String name = item.optString("name", "");
+                    if (!exe.isEmpty() && new File(exe).isFile() &&
+                            !root.isEmpty() && new File(root).isDirectory()) {
+                        gameEntries.add(new GameEntry(name, exe, root));
+                    }
+                }
+            } catch (org.json.JSONException ignored) {
+                gameEntries.clear();
+            }
+        } else {
+            // Migrate the older single-game library without losing its entry.
+            String exe = prefs.getString("exe", "");
+            String root = prefs.getString("root", "");
+            String name = prefs.getString("name", "");
+            if (!exe.isEmpty() && new File(exe).isFile() &&
+                    !root.isEmpty() && new File(root).isDirectory()) {
+                gameEntries.add(new GameEntry(name, exe, root));
+                saveGameLibrary();
+            }
+        }
+        renderGameLibrary();
+    }
+
+    private void renderGameLibrary() {
+        gameListContainer.removeAllViews();
+        gameLibraryStatus.setText(gameEntries.isEmpty()
+                ? "Belum ada game. Tambahkan folder game Windows."
+                : gameEntries.size() + " game tersimpan");
+        for (int i = 0; i < gameEntries.size(); i++) {
+            final int index = i;
+            GameEntry game = gameEntries.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(12), dp(10), dp(8), dp(10));
+            row.setBackground(roundedBackground(COLOR_CARD_ALT, COLOR_BORDER, 14));
+
+            LinearLayout details = verticalLayout();
+            details.addView(text(game.name, 15, COLOR_TEXT, true));
+            String relative = game.executable.startsWith(game.root)
+                    ? game.executable.substring(game.root.length())
+                    : new File(game.executable).getName();
+            TextView subtitle = text(relative, 11, COLOR_MUTED, false);
+            subtitle.setSingleLine(true);
+            subtitle.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+            details.addView(subtitle);
+            row.addView(details, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            Button play = button("PLAY", true);
+            LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(dp(74), dp(42));
+            playParams.leftMargin = dp(6);
+            row.addView(play, playParams);
+            play.setOnClickListener(view -> launchLibraryGame(game));
+
+            Button remove = button("×", false);
+            LinearLayout.LayoutParams removeParams = new LinearLayout.LayoutParams(dp(42), dp(42));
+            removeParams.leftMargin = dp(5);
+            row.addView(remove, removeParams);
+            remove.setOnClickListener(view -> removeGameEntry(index));
+
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowParams.bottomMargin = dp(8);
+            gameListContainer.addView(row, rowParams);
+        }
+    }
+
+    private void launchLibraryGame(GameEntry game) {
+        if (!isRuntimeInstalled()) {
+            gameLibraryStatus.setText("Pasang Runtime Pack terlebih dahulu.");
+            return;
+        }
+        String prefix = createGamePrefixPath(game.name + "-" +
+                Integer.toHexString(game.executable.hashCode()));
+        if (prefix.isEmpty()) {
+            gameLibraryStatus.setText("Tidak bisa membuat Wine prefix untuk game ini.");
+            return;
+        }
+        prefixPath.setText(prefix);
+        gamePath.setText(game.executable);
+        workingDirectory.setText(game.root);
+        statusView.setText("Wine menyiapkan prefix pada peluncuran pertama.");
+        launchGame();
     }
 
     private void chooseRuntimePack() {
@@ -565,20 +683,7 @@ public final class MainActivity extends Activity {
         try {
             startActivityForResult(intent, REQUEST_RUNTIME_PACK);
         } catch (RuntimeException error) {
-            packStatusView.setText("Pemilih berkas tidak tersedia: " + error.getMessage());
-        }
-    }
-
-    private void chooseRuntimeChecksum() {
-        if (runtimePackInProgress) return;
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        try {
-            startActivityForResult(intent, REQUEST_RUNTIME_CHECKSUM);
-        } catch (RuntimeException error) {
-            packStatusView.setText("Pemilih checksum tidak tersedia: " + error.getMessage());
+            packStatusView.setText("Pemilih ZIP tidak tersedia.");
         }
     }
 
@@ -596,28 +701,6 @@ public final class MainActivity extends Activity {
         return segment == null ? "selected file" : segment;
     }
 
-    private String readChecksumFile(Uri uri) throws Exception {
-        try (InputStream input = getContentResolver().openInputStream(uri)) {
-            if (input == null) throw new java.io.IOException("Tidak bisa membaca file checksum.");
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[1024];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                if (output.size() + count > 4096) {
-                    throw new java.io.IOException("File checksum terlalu besar.");
-                }
-                output.write(buffer, 0, count);
-            }
-            String value = new String(output.toByteArray(), StandardCharsets.UTF_8);
-            for (String token : value.trim().split("\\s+")) {
-                if (token.matches("(?i)[0-9a-f]{64}")) {
-                    return token.toLowerCase(Locale.ROOT);
-                }
-            }
-        }
-        throw new java.io.IOException("Tidak menemukan SHA-256 64 karakter di file .sha256.");
-    }
-
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -627,36 +710,25 @@ public final class MainActivity extends Activity {
         if (requestCode == REQUEST_RUNTIME_PACK) {
             selectedRuntimePackUri = selected;
             selectedRuntimePackName = displayName(selected);
-            packFileView.setText("Paket: " + selectedRuntimePackName);
+            packFileView.setText("ZIP: " + selectedRuntimePackName);
             updatePackSelectionState();
         } else if (requestCode == REQUEST_GAME_FOLDER) {
-            getContentResolver().takePersistableUriPermission(selected,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            scanGameFolder(selected);
-        } else if (requestCode == REQUEST_RUNTIME_CHECKSUM) {
             try {
-                selectedRuntimeDigest = readChecksumFile(selected);
-                checksumFileView.setText("Checksum: " +
-                        selectedRuntimeDigest.substring(0, 16) + "…");
-                updatePackSelectionState();
-            } catch (Exception error) {
-                selectedRuntimeDigest = "";
-                checksumFileView.setText("Checksum: tidak valid");
-                packStatusView.setText(error.getMessage());
-                updatePackSelectionState();
+                getContentResolver().takePersistableUriPermission(selected,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                scanGameFolder(selected);
+            } catch (SecurityException error) {
+                gameLibraryStatus.setText("Izin membaca folder tidak berhasil disimpan.");
             }
         }
     }
 
     private void updatePackSelectionState() {
-        boolean ready = selectedRuntimePackUri != null &&
-                selectedRuntimeDigest.matches("(?i)[0-9a-f]{64}");
+        boolean ready = selectedRuntimePackUri != null;
         installRuntimeButton.setEnabled(ready && !runtimePackInProgress);
-        if (ready) {
-            packStatusView.setText("Dua file siap. Tekan Pasang Runtime Pack.");
-        } else {
-            packStatusView.setText("Pilih file .nexpak dan file .sha256 dari artefak yang sama.");
-        }
+        packStatusView.setText(ready
+                ? "ZIP siap. Tekan Pasang Runtime Pack."
+                : "Pilih ZIP artefak NEX dari GitHub Actions.");
     }
 
     private void installRuntimePack() {
@@ -664,11 +736,9 @@ public final class MainActivity extends Activity {
             packStatusView.setText("Hentikan proses game sebelum mengganti runtime.");
             return;
         }
-        if (runtimePackInProgress || selectedRuntimePackUri == null ||
-                !selectedRuntimeDigest.matches("(?i)[0-9a-f]{64}")) return;
+        if (runtimePackInProgress || selectedRuntimePackUri == null) return;
 
         final Uri source = selectedRuntimePackUri;
-        final String expectedDigest = selectedRuntimeDigest;
         runtimePackInProgress = true;
         runtimePackCancelRequested = false;
         setPackInstalling(true);
@@ -676,8 +746,8 @@ public final class MainActivity extends Activity {
 
         runtimePackExecutor.execute(() -> {
             try {
-                RuntimePackManager.InstalledPack pack = RuntimePackManager.install(
-                        getApplicationContext(), source, expectedDigest,
+                RuntimePackManager.InstalledPack pack = RuntimePackManager.installArtifactZip(
+                        getApplicationContext(), source,
                         new RuntimePackManager.InstallProgressListener() {
                             @Override
                             public void onProgress(String stage, long completedBytes, long totalBytes) {
@@ -749,10 +819,7 @@ public final class MainActivity extends Activity {
 
     private void setPackInstalling(boolean installing) {
         choosePackButton.setEnabled(!installing);
-        chooseChecksumButton.setEnabled(!installing);
-        installRuntimeButton.setEnabled(!installing &&
-                selectedRuntimePackUri != null &&
-                selectedRuntimeDigest.matches("(?i)[0-9a-f]{64}"));
+        installRuntimeButton.setEnabled(!installing && selectedRuntimePackUri != null);
         cancelPackButton.setVisibility(installing ? View.VISIBLE : View.GONE);
         cancelPackButton.setEnabled(installing);
         packProgressBar.setVisibility(installing ? View.VISIBLE : View.GONE);
@@ -827,6 +894,19 @@ public final class MainActivity extends Activity {
         String prefix = prefixPath.getText().toString().trim();
         String executable = gamePath.getText().toString().trim();
         String workdir = workingDirectory.getText().toString().trim();
+        if (prefix.isEmpty() || executable.isEmpty() || workdir.isEmpty()) {
+            statusView.setText("Pilih game dan Wine prefix yang valid.");
+            return;
+        }
+        File prefixDirectory = new File(prefix);
+        if (!prefixDirectory.exists() && !prefixDirectory.mkdirs()) {
+            statusView.setText("Tidak bisa membuat folder Wine prefix.");
+            return;
+        }
+        if (!prefixDirectory.isDirectory()) {
+            statusView.setText("Lokasi Wine prefix bukan folder.");
+            return;
+        }
         String[][] environment = parseEnvironment();
         if (environment == null) return;
 

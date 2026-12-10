@@ -161,88 +161,180 @@ public final class RuntimePackManager {
         }
         if (trustedArchiveSha256 == null ||
                 !SHA256.matcher(trustedArchiveSha256.trim()).matches()) {
-            throw new SecurityException(
-                    "Enter the 64-character SHA-256 published separately with the trusted release.");
+            throw new SecurityException("A valid Runtime Pack SHA-256 is required.");
         }
-
         File cachedArchive = File.createTempFile("nex-runtime-pack-", ".zip",
                 context.getCacheDir());
-        File staging = null;
         try {
             String actualArchiveHash = copyUriAndHash(context, archiveUri, cachedArchive, progress);
             if (!constantTimeEquals(actualArchiveHash,
                     trustedArchiveSha256.trim().toLowerCase(Locale.ROOT))) {
-                throw new SecurityException(
-                        "Archive SHA-256 does not match the trusted release digest.");
+                throw new SecurityException("Runtime Pack SHA-256 does not match.");
             }
+            return installCachedArchive(context, cachedArchive, progress);
+        } finally {
+            if (cachedArchive.exists()) cachedArchive.delete();
+        }
+    }
 
-            try (ZipFile zip = new ZipFile(cachedArchive)) {
+    /**
+     * Imports the one ZIP downloaded from the official NEX GitHub Actions artifact.
+     * It contains exactly one .nexpak and the matching .sha256 sidecar.
+     */
+    public static InstalledPack installArtifactZip(Context context, Uri artifactUri,
+                                                    InstallProgressListener progress)
+            throws IOException, JSONException {
+        checkCancelled(progress);
+        if (context == null || artifactUri == null) {
+            throw new IllegalArgumentException("NEX artifact ZIP is missing.");
+        }
+        File artifact = File.createTempFile("nex-artifact-", ".zip", context.getCacheDir());
+        File runtimePack = File.createTempFile("nex-runtime-pack-", ".nexpak",
+                context.getCacheDir());
+        try {
+            copyUriAndHash(context, artifactUri, artifact, progress);
+            String expectedDigest;
+            try (ZipFile zip = new ZipFile(artifact)) {
                 Map<String, ZipEntry> entries = enumerateAndValidateEntries(zip);
-                ZipEntry manifestEntry = entries.get("manifest.json");
-                if (manifestEntry == null || manifestEntry.isDirectory() ||
-                        manifestEntry.getSize() < 0 ||
-                        manifestEntry.getSize() > MAX_MANIFEST_BYTES) {
-                    throw new IOException("Runtime pack manifest is missing or too large.");
+                ZipEntry packageEntry = null;
+                for (Map.Entry<String, ZipEntry> item : entries.entrySet()) {
+                    if (!item.getValue().isDirectory() &&
+                            item.getKey().toLowerCase(Locale.ROOT).endsWith(".nexpak")) {
+                        if (packageEntry != null) {
+                            throw new IOException("Artifact ZIP contains multiple Runtime Packs.");
+                        }
+                        packageEntry = item.getValue();
+                    }
                 }
+                if (packageEntry == null) {
+                    throw new IOException("No .nexpak file found in the selected artifact ZIP.");
+                }
+                ZipEntry checksumEntry = entries.get(packageEntry.getName() + ".sha256");
+                if (checksumEntry == null || checksumEntry.isDirectory() ||
+                        checksumEntry.getSize() < 0L || checksumEntry.getSize() > 4096L) {
+                    throw new IOException("Matching .sha256 sidecar is missing from the artifact ZIP.");
+                }
+                String checksumText;
+                try (InputStream input = zip.getInputStream(checksumEntry)) {
+                    checksumText = readUtf8Limited(input, 4096);
+                }
+                String digest = null;
+                for (String token : checksumText.trim().split("\\s+")) {
+                    if (SHA256.matcher(token).matches()) {
+                        digest = token.toLowerCase(Locale.ROOT);
+                        break;
+                    }
+                }
+                if (digest == null) {
+                    throw new IOException("Artifact checksum sidecar is invalid.");
+                }
+                expectedDigest = digest;
 
-                JSONObject manifest;
-                try (InputStream input = zip.getInputStream(manifestEntry)) {
-                    manifest = new JSONObject(readUtf8Limited(input, MAX_MANIFEST_BYTES));
+                MessageDigest packageDigest = MessageDigest.getInstance("SHA-256");
+                long copied = 0L;
+                long lastReported = 0L;
+                reportProgress(progress, "Extracting Runtime Pack from artifact ZIP", 0L, -1L);
+                try (InputStream input = zip.getInputStream(packageEntry);
+                     FileOutputStream output = new FileOutputStream(runtimePack, false)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        checkCancelled(progress);
+                        copied += count;
+                        if (copied > MAX_ARCHIVE_BYTES) {
+                            throw new IOException("Runtime Pack exceeds the 2 GiB safety limit.");
+                        }
+                        packageDigest.update(buffer, 0, count);
+                        output.write(buffer, 0, count);
+                        if (copied - lastReported >= 4L * 1024L * 1024L) {
+                            reportProgress(progress, "Extracting Runtime Pack from artifact ZIP",
+                                    copied, -1L);
+                            lastReported = copied;
+                        }
+                    }
+                    output.getFD().sync();
                 }
-                Pack pack = parseManifest(manifest);
-                validateArchiveContents(entries, pack);
-
-                File runtimeRoot = new File(context.getFilesDir(), "nex-runtime-packs");
-                if (!runtimeRoot.exists() && !runtimeRoot.mkdirs()) {
-                    throw new IOException("Cannot create private runtime directory.");
+                if (!constantTimeEquals(toHex(packageDigest.digest()), expectedDigest)) {
+                    throw new SecurityException("Runtime Pack does not match its .sha256 sidecar.");
                 }
-                File target = new File(runtimeRoot, pack.id + "-" + pack.version);
-                if (target.exists()) {
-                    throw new IOException("This runtime pack version is already installed.");
-                }
-
-                staging = File.createTempFile("nex-install-", ".tmp", runtimeRoot);
-                if (!staging.delete() || !staging.mkdir()) {
-                    throw new IOException("Cannot create runtime installation staging directory.");
-                }
-                checkCancelled(progress);
-                extractAndVerify(zip, entries, pack, staging, progress);
-                checkCancelled(progress);
-
-                Component proot = pack.components.get("proot");
-                Component box64 = pack.components.get("box64");
-                Component wine = pack.components.get("wine");
-                File prootFile = checkedChild(staging, proot.entrypoint);
-                File rootfsDirectory = checkedChild(staging, "rootfs");
-                File box64File = checkedChild(staging, box64.entrypoint);
-                File wineFile = checkedChild(staging, wine.entrypoint);
-                if (!rootfsDirectory.isDirectory()) {
-                    throw new IOException("Runtime pack has no extracted glibc rootfs directory.");
-                }
-                requireElfMachine(prootFile, 183, "PRoot must be an AArch64 Android executable.");
-                requireElfMachine(box64File, 183,
-                        "Box64 must be an AArch64 Linux/glibc executable inside the rootfs.");
-                requireElfMachine(wineFile, 62,
-                        "Wine entrypoint must be an x86_64 guest ELF for Box64.");
-
-                checkCancelled(progress);
-                if (!staging.renameTo(target)) {
-                    throw new IOException("Atomic runtime pack installation could not be completed.");
-                }
-                staging = null;
-                return new InstalledPack(
-                        pack.id, pack.version, target,
-                        checkedChild(target, proot.entrypoint),
-                        checkedChild(target, "rootfs"),
-                        checkedChild(target, box64.entrypoint),
-                        checkedChild(target, wine.entrypoint),
-                        pack.files.size());
+                reportProgress(progress, "Runtime Pack checksum verified", copied, copied);
+            } catch (NoSuchAlgorithmException error) {
+                throw new IOException("SHA-256 is unavailable on this Android device.", error);
             }
+            // Delete the wrapper ZIP before extracting the large root filesystem.
+            if (artifact.exists()) artifact.delete();
+            return installCachedArchive(context, runtimePack, progress);
+        } finally {
+            if (artifact.exists()) artifact.delete();
+            if (runtimePack.exists()) runtimePack.delete();
+        }
+    }
+
+    private static InstalledPack installCachedArchive(Context context, File cachedArchive,
+                                                        InstallProgressListener progress)
+            throws IOException, JSONException {
+        File staging = null;
+        try (ZipFile zip = new ZipFile(cachedArchive)) {
+            Map<String, ZipEntry> entries = enumerateAndValidateEntries(zip);
+            ZipEntry manifestEntry = entries.get("manifest.json");
+            if (manifestEntry == null || manifestEntry.isDirectory() ||
+                    manifestEntry.getSize() < 0 ||
+                    manifestEntry.getSize() > MAX_MANIFEST_BYTES) {
+                throw new IOException("Runtime pack manifest is missing or too large.");
+            }
+            JSONObject manifest;
+            try (InputStream input = zip.getInputStream(manifestEntry)) {
+                manifest = new JSONObject(readUtf8Limited(input, MAX_MANIFEST_BYTES));
+            }
+            Pack pack = parseManifest(manifest);
+            validateArchiveContents(entries, pack);
+
+            File runtimeRoot = new File(context.getFilesDir(), "nex-runtime-packs");
+            if (!runtimeRoot.exists() && !runtimeRoot.mkdirs()) {
+                throw new IOException("Cannot create private runtime directory.");
+            }
+            File target = new File(runtimeRoot, pack.id + "-" + pack.version);
+            if (target.exists()) {
+                throw new IOException("This runtime pack version is already installed.");
+            }
+            staging = File.createTempFile("nex-install-", ".tmp", runtimeRoot);
+            if (!staging.delete() || !staging.mkdir()) {
+                throw new IOException("Cannot create runtime installation staging directory.");
+            }
+            checkCancelled(progress);
+            extractAndVerify(zip, entries, pack, staging, progress);
+            checkCancelled(progress);
+
+            Component proot = pack.components.get("proot");
+            Component box64 = pack.components.get("box64");
+            Component wine = pack.components.get("wine");
+            File prootFile = checkedChild(staging, proot.entrypoint);
+            File rootfsDirectory = checkedChild(staging, "rootfs");
+            File box64File = checkedChild(staging, box64.entrypoint);
+            File wineFile = checkedChild(staging, wine.entrypoint);
+            if (!rootfsDirectory.isDirectory()) {
+                throw new IOException("Runtime pack has no extracted glibc rootfs directory.");
+            }
+            requireElfMachine(prootFile, 183, "PRoot must be an AArch64 Android executable.");
+            requireElfMachine(box64File, 183,
+                    "Box64 must be an AArch64 Linux/glibc executable inside the rootfs.");
+            requireElfMachine(wineFile, 62,
+                    "Wine entrypoint must be an x86_64 guest ELF for Box64.");
+
+            checkCancelled(progress);
+            if (!staging.renameTo(target)) {
+                throw new IOException("Atomic runtime pack installation could not be completed.");
+            }
+            staging = null;
+            return new InstalledPack(pack.id, pack.version, target,
+                    checkedChild(target, proot.entrypoint),
+                    checkedChild(target, "rootfs"),
+                    checkedChild(target, box64.entrypoint),
+                    checkedChild(target, wine.entrypoint), pack.files.size());
         } catch (NoSuchAlgorithmException error) {
             throw new IOException("SHA-256 is unavailable on this Android device.", error);
         } finally {
             if (staging != null) deleteRecursively(staging);
-            if (cachedArchive.exists()) cachedArchive.delete();
         }
     }
 
