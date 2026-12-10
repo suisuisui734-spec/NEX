@@ -218,6 +218,16 @@ public final class UnixSocketConfig {
                                       "#include <sys/time.h>\n#include <time.h>")
     write(time_header, time_text)
 
+    string_header = native_dst / "include/string_utils.h"
+    string_text = string_header.read_text(encoding="utf-8")
+    if "#include <string.h>" not in string_text:
+        string_text = string_text.replace("#define WINLATOR_STRING_UTILS_H",
+                                          "#define WINLATOR_STRING_UTILS_H\n#include <string.h>")
+    if "#include <stdlib.h>" not in string_text:
+        string_text = string_text.replace("#define WINLATOR_STRING_UTILS_H",
+                                          "#define WINLATOR_STRING_UTILS_H\n#include <stdlib.h>")
+    write(string_header, string_text)
+
     cursor = upstream / "app/src/main/res/drawable-hdpi/cursor.png"
     if not cursor.is_file():
         fail("Upstream X11 cursor asset is missing.")
