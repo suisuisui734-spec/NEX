@@ -340,9 +340,14 @@ public final class RuntimePackManager {
 
     private static String copyUriAndHash(Context context, Uri uri, File destination,
                                          InstallProgressListener progress)
-            throws IOException, NoSuchAlgorithmException {
+            throws IOException {
         reportProgress(progress, "Copying archive and calculating SHA-256", 0L, -1L);
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        final MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException error) {
+            throw new IOException("SHA-256 is unavailable on this Android device.", error);
+        }
         long total = 0L;
         long lastReported = 0L;
         try (InputStream input = context.getContentResolver().openInputStream(uri);
