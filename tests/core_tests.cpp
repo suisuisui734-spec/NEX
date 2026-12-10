@@ -259,6 +259,10 @@ int main() {
     require(desktop_shell_plan.arguments[19] == "explorer.exe" &&
             desktop_shell_plan.arguments[20] == "/desktop=NEX,1280x720",
             "PRoot invokes Wine built-in Explorer without a host-side EXE file");
+    proot_config.windows_executable = "wine:../explorer.exe";
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidPath,
+            "PRoot rejects traversal in a Wine built-in executable name");
     proot_config.windows_executable = game_executable.string();
     proot_config.game_arguments = {"argument with spaces", "--native-test"};
     require(proot_plan.arguments.size() >= 21U, "PRoot argv includes runtime and game arguments");
