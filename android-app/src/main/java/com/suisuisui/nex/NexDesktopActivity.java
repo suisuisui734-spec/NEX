@@ -422,6 +422,24 @@ public final class NexDesktopActivity extends Activity {
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
             String rootfsPath = required(EXTRA_ROOTFS);
+            String box64GuestPath = required(EXTRA_BOX64);
+            String wineGuestPath = required(EXTRA_WINE);
+            if (!box64GuestPath.startsWith("/") || box64GuestPath.contains("\\") ||
+                    !wineGuestPath.startsWith("/") || wineGuestPath.contains("\\")) {
+                throw new java.io.IOException("Path guest Box64/Wine tidak valid.");
+            }
+            File box64HostFile = new File(rootfsPath,
+                    box64GuestPath.substring(1).replace('/', File.separatorChar));
+            File wineHostFile = new File(rootfsPath,
+                    wineGuestPath.substring(1).replace('/', File.separatorChar));
+            String runtimeProblem = RuntimePackManager.validateInstalledRuntime(
+                    new File(required(EXTRA_PROOT)), new File(rootfsPath),
+                    box64HostFile, wineHostFile);
+            if (runtimeProblem != null) {
+                throw new java.io.IOException("Runtime preflight gagal: " + runtimeProblem);
+            }
+            appendSessionLog("[NEX][PREFLIGHT] PRoot, glibc loaders, Box64 libraries, " +
+                    "Wine libraries and WoW64 PE modules validated.");
             logWineBuiltinDiagnostics(rootfsPath);
             File guestTempDirectory = new File(rootfsPath, "tmp");
             if (!guestTempDirectory.isDirectory() && !guestTempDirectory.mkdirs()) {
