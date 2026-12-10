@@ -62,3 +62,26 @@ Query Vulkan features at runtime. Never force Turnip on Mali or bundle unverifie
 ## Validation policy
 
 Host unit tests verify state handling, input validation and process-control contracts. Android CI verifies ARM64 compilation and APK packaging. Runtime Pack tests validate file-integrity and ABI contracts using test ELF fixtures. None of these checks establish that a real Wine build, graphics stack or game is compatible. Actual game compatibility and performance require on-device testing.
+
+## Container profiles (initial Android implementation)
+
+The Android app now has a persistent container-profile store in
+`ContainerManager`. The Runtime Pack remains app-wide and shared; each profile
+has its own app-private Wine prefix at
+`files/containers/<profile-id>/prefix`. Switching profiles switches the prefix
+used by both Desktop and game launches. This matches Winlator's key isolation
+boundary: shared runtime, independent Wine user environment.
+
+Profile records persist a stable ID, display name, prefix path, Box64 preset,
+graphics-driver preference, DirectX-wrapper preference, audio preference,
+desktop dimensions and environment text. Creating a profile creates only its
+prefix directory; Wine initializes that prefix on first launch. Removing a
+profile removes its metadata only and deliberately preserves prefix files to
+avoid accidental loss of registry state or installed components.
+
+This is the first container-management slice, not full Winlator parity yet.
+The persisted Box64/graphics/DX/audio/resolution/environment fields are profile
+metadata and are not all wired into the execution environment in this commit.
+Drive mappings, per-game shortcut overrides, profile editing/import/export,
+prefix migration and concurrent-session isolation remain follow-up work. The
+current launcher runs one active session at a time.
