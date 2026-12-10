@@ -126,7 +126,7 @@ bool reserved_environment_name(const std::string& name) {
            name == "WINEDEBUG" || name == "HOME" || name == "TMPDIR" ||
            name == "PROOT_TMP_DIR" || name == "BOX64_NOBANNER" ||
            name == "BOX64_LD_LIBRARY_PATH" || name == "BOX64_PATH" ||
-           name == "DISPLAY";
+           name == "BOX64_RCFILE" || name == "DISPLAY";
 }
 
 std::vector<std::string> merged_environment(
