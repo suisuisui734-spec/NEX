@@ -36,8 +36,8 @@ public final class NexBridge {
     private static native long[] nativeLaunchProot(
             String prootPath, String rootfsPath, String box64GuestPath,
             String wineGuestPath, String prefixPath, String windowsExecutable,
-            String workingDirectory, String xServerDirectoryPath, String[] gameArguments,
-            String[] environmentNames, String[] environmentValues,
+            String workingDirectory, String xServerDirectoryPath, String logFilePath,
+            String[] gameArguments, String[] environmentNames, String[] environmentValues,
             int prefixArchitecture);
     private static native int nativePollProcess(long handle, int[] result);
     private static native int nativeWaitProcess(long handle, long timeoutMs, int[] result);
@@ -172,10 +172,21 @@ public final class NexBridge {
             String workingDirectory, String xServerDirectoryPath,
             String[] gameArguments, String[] environmentNames,
             String[] environmentValues, int prefixArchitecture) {
+        return launchProot(prootPath, rootfsPath, box64GuestPath, wineGuestPath,
+                prefixPath, windowsExecutable, workingDirectory, xServerDirectoryPath,
+                null, gameArguments, environmentNames, environmentValues, prefixArchitecture);
+    }
+
+    public static ProotLaunchResult launchProot(
+            String prootPath, String rootfsPath, String box64GuestPath,
+            String wineGuestPath, String prefixPath, String windowsExecutable,
+            String workingDirectory, String xServerDirectoryPath, String logFilePath,
+            String[] gameArguments, String[] environmentNames,
+            String[] environmentValues, int prefixArchitecture) {
         long[] values = nativeLaunchProot(
                 prootPath, rootfsPath, box64GuestPath, wineGuestPath, prefixPath,
-                windowsExecutable, workingDirectory, xServerDirectoryPath, gameArguments,
-                environmentNames, environmentValues, prefixArchitecture);
+                windowsExecutable, workingDirectory, xServerDirectoryPath, logFilePath,
+                gameArguments, environmentNames, environmentValues, prefixArchitecture);
         if (values == null || values.length < 3) {
             return new ProotLaunchResult(0L, 9, 0);
         }

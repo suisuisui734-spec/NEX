@@ -50,6 +50,7 @@ public final class NexDesktopActivity extends Activity {
     private String sessionRootfsPath;
     private String sessionWorkdir;
     private String sessionSocketPath;
+    private File sessionLogFile;
     private String[] sessionEnvironmentNames;
     private String[] sessionEnvironmentValues;
     private int sessionArchitecture;
@@ -108,6 +109,14 @@ public final class NexDesktopActivity extends Activity {
         statusView.setTextColor(Color.rgb(155, 178, 190));
         statusView.setTextSize(11);
         toolbar.addView(statusView);
+
+        Button copyLog = new Button(this);
+        copyLog.setText("LOG");
+        copyLog.setAllCaps(false);
+        copyLog.setTextSize(10);
+        copyLog.setOnClickListener(view -> copySessionLog());
+        toolbar.addView(copyLog, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
 
         Button close = new Button(this);
         close.setText("Tutup");
@@ -174,6 +183,12 @@ public final class NexDesktopActivity extends Activity {
 
     private void startDesktopSession() {
         try {
+            sessionLogFile = new File(getFilesDir(), "nex-session.log");
+            try (java.io.FileOutputStream output =
+                         new java.io.FileOutputStream(sessionLogFile, false)) {
+                output.write(("NEX diagnostic session started" + System.lineSeparator())
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
             String rootfsPath = required(EXTRA_ROOTFS);
             File guestSocketDirectory = new File(rootfsPath, "tmp/.X11-unix");
             if (!guestSocketDirectory.isDirectory() && !guestSocketDirectory.mkdirs()) {
@@ -212,10 +227,14 @@ public final class NexDesktopActivity extends Activity {
                     required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
                     required(EXTRA_WINE), required(EXTRA_PREFIX),
                     "wine:wineboot.exe", sessionWorkdir, sessionSocketPath,
+                    sessionLogFile.getAbsolutePath(),
                     new String[] {"-u"}, safeNames, safeValues, sessionArchitecture);
             if (!boot.success()) {
-                statusView.setText("Wine prefix gagal diinisialisasi · kode " +
-                        boot.launchError + " · errno " + boot.systemError);
+                appendSessionLog("[NEX] wineboot launch rejected: code=" +
+                        boot.launchError + " errno=" + boot.systemError);
+                statusView.setText("Wineboot gagal diluncurkan · kode " +
+                        boot.launchError + " · errno " + boot.systemError +
+                        " · tekan LOG untuk menyalin diagnostik.");
                 return;
             }
             prefixInitHandle = boot.handle;
@@ -291,6 +310,10 @@ public final class NexDesktopActivity extends Activity {
             }
         });
         fallback.addView(copy);
+        Button copy = new Button(this);
+        copy.setText("Salin diagnostik lengkap");
+        copy.setOnClickListener(view -> copySessionLog());
+        fallback.addView(copy);
         Button close = new Button(this);
         close.setText("Kembali");
         close.setOnClickListener(view -> finish());
@@ -315,6 +338,7 @@ public final class NexDesktopActivity extends Activity {
                 required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
                 required(EXTRA_WINE), required(EXTRA_PREFIX),
                 "wine:explorer.exe", sessionWorkdir, sessionSocketPath,
+                sessionLogFile.getAbsolutePath(),
                 new String[] {"/desktop=NEX," + xServer.screenInfo.width +
                         "x" + xServer.screenInfo.height},
                 sessionEnvironmentNames, sessionEnvironmentValues, sessionArchitecture);
@@ -334,6 +358,7 @@ public final class NexDesktopActivity extends Activity {
                 required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
                 required(EXTRA_WINE), required(EXTRA_PREFIX),
                 required(EXTRA_EXECUTABLE), sessionWorkdir, sessionSocketPath,
+                sessionLogFile.getAbsolutePath(),
                 getIntent().getStringArrayExtra(EXTRA_ARGUMENTS) == null
                         ? new String[0] : getIntent().getStringArrayExtra(EXTRA_ARGUMENTS),
                 sessionEnvironmentNames, sessionEnvironmentValues, sessionArchitecture);
@@ -348,6 +373,48 @@ public final class NexDesktopActivity extends Activity {
                 ? "Desktop Wine aktif · game sedang dimulai..."
                 : "X Server aktif · game sedang dimulai...");
         scheduleProcessPoll();
+    }
+
+    private void appendSessionLog(String message) {
+        if (sessionLogFile == null) return;
+        try (java.io.FileOutputStream output =
+                     new java.io.FileOutputStream(sessionLogFile, true)) {
+            output.write((message + System.lineSeparator())
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException error) {
+            android.util.Log.e("NEX-DESKTOP", "Cannot append session diagnostic", error);
+        }
+    }
+
+    private void copySessionLog() {
+        if (sessionLogFile == null || !sessionLogFile.isFile()) {
+            android.widget.Toast.makeText(this, "Log belum tersedia",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            byte[] data;
+            try (java.io.RandomAccessFile input =
+                         new java.io.RandomAccessFile(sessionLogFile, "r")) {
+                long length = input.length();
+                int count = (int) Math.min(length, 512L * 1024L);
+                data = new byte[count];
+                input.seek(Math.max(0L, length - count));
+                input.readFully(data);
+            }
+            String log = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+            android.content.ClipboardManager clipboard =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                        "NEX diagnostic log", log));
+                android.widget.Toast.makeText(this, "Log diagnostik disalin",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        } catch (java.io.IOException error) {
+            android.widget.Toast.makeText(this, "Gagal membaca log: " + error.getMessage(),
+                    android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     private String required(String key) {
@@ -378,9 +445,11 @@ public final class NexDesktopActivity extends Activity {
                 if (boot.exitCode == 0 && boot.terminationSignal == 0) {
                     startExplorerAndGame();
                 } else {
-                    statusView.setText("Inisialisasi Wine gagal · exit " + boot.exitCode +
+                    appendSessionLog("[NEX] wineboot exited: code=" + boot.exitCode +
+                            " signal=" + boot.terminationSignal);
+                    statusView.setText("Wineboot gagal · exit " + boot.exitCode +
                             " · signal " + boot.terminationSignal +
-                            ". Game tidak dijalankan agar prefix tidak rusak.");
+                            ". Game dihentikan. Tekan LOG untuk menyalin diagnostik.");
                 }
             } else {
                 anyRunning = true;

@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <cstring>
 #include <stdlib.h>
@@ -212,6 +213,7 @@ int main() {
     proot_config.prefix_path = prefix_directory.string();
     proot_config.windows_executable = game_executable.string();
     proot_config.working_directory = game_directory.string();
+    proot_config.log_file_path = (proot_base / "session.log").string();
     proot_config.prefix_architecture = nex::PrefixArchitecture::Win64;
     proot_config.game_arguments = {"argument with spaces", "--native-test"};
     proot_config.environment_overrides = {{"DXVK_ASYNC", "1"}};
@@ -289,6 +291,16 @@ int main() {
             proot_plan.environment_overrides[7].value ==
                 "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin",
             "PRoot configures Box64 guest executable lookup");
+    require(proot_plan.environment_overrides[2].name == "WINEDEBUG" &&
+            proot_plan.environment_overrides[2].value == "+timestamp,+pid,+tid,+err",
+            "PRoot enables actionable Wine error diagnostics");
+    require(proot_plan.environment_overrides[8].name == "PATH" &&
+            proot_plan.environment_overrides[8].value ==
+                "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin",
+            "PRoot sets a guest-only executable search path");
+    require(proot_plan.environment_overrides[9].name == "BOX64_LOG" &&
+            proot_plan.environment_overrides[9].value == "1",
+            "PRoot enables Box64 startup diagnostics");
     require(proot_plan.environment_overrides.back().name == "DXVK_ASYNC",
             "PRoot keeps allowed caller environment overrides");
 
@@ -307,6 +319,11 @@ int main() {
             "PRoot preserves the nested executable path under the bound game root");
     proot_config.windows_executable = game_executable.string();
 
+    proot_config.log_file_path = "relative-session.log";
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidPath,
+            "PRoot rejects a relative diagnostic log path");
+    proot_config.log_file_path = (proot_base / "session.log").string();
     proot_config.box64_guest_path = "/usr/local/bin/../box64";
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidPath,
@@ -318,6 +335,10 @@ int main() {
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,
             "PRoot protects the Box64 guest library search path");
+    proot_config.environment_overrides = {{"LD_LIBRARY_PATH", "/system/lib64"}};
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidEnvironment,
+            "PRoot rejects Android dynamic-loader variables in guest overrides");
     proot_config.environment_overrides = {{"WINEPREFIX", "/outside"}};
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,
@@ -330,6 +351,14 @@ int main() {
     const auto proot_wait = nex::wait_for_process(proot_process, 2000U);
     require(proot_wait.completed && proot_wait.exit_code == 0,
             "PRoot process handle reaps child and returns exit code");
+    {
+        std::ifstream log_input(proot_config.log_file_path);
+        const std::string log_contents(
+                (std::istreambuf_iterator<char>(log_input)),
+                std::istreambuf_iterator<char>());
+        require(log_contents.find("[NEX] PRoot process started") != std::string::npos,
+                "PRoot launch captures child diagnostics to the requested log file");
+    }
 
     const char* proot_c_game_args[] = {"--c-api"};
     NexProotLaunchConfig c_proot_config{};

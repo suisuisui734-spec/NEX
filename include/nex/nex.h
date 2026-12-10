@@ -83,6 +83,7 @@ typedef struct NexProotLaunchConfig {
     const char* const* environment_names;
     const char* const* environment_values;
     size_t environment_count;
+    const char* log_file_path; /* optional host-side append-only PRoot/Box64/Wine log */
 } NexProotLaunchConfig;
 
 void* nex_runtime_create(void);

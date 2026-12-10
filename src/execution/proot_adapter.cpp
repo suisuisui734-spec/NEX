@@ -5,7 +5,9 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <limits.h>
+#include <stdio.h>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -119,7 +121,8 @@ bool valid_environment_name(const std::string& name) {
 }
 
 bool reserved_environment_name(const std::string& name) {
-    return name == "WINEPREFIX" || name == "WINEARCH" ||
+    return name.rfind("LD_", 0U) == 0U ||
+           name == "WINEPREFIX" || name == "WINEARCH" ||
            name == "WINEDEBUG" || name == "HOME" || name == "TMPDIR" ||
            name == "BOX64_NOBANNER" || name == "BOX64_LD_LIBRARY_PATH" ||
            name == "BOX64_PATH" || name == "DISPLAY";
@@ -134,6 +137,9 @@ std::vector<std::string> merged_environment(
         const auto separator = entry.find('=');
         if (separator == std::string::npos) continue;
         const auto key = entry.substr(0U, separator);
+        // Android dynamic-loader variables belong to the host Bionic process.
+        // Never leak host LD_* settings into the Debian/glibc guest.
+        if (key.rfind("LD_", 0U) == 0U) continue;
         bool replaced = false;
         for (std::size_t index = 0U; index < overrides.size(); ++index) {
             if (overrides[index].name == key) {
@@ -167,6 +173,7 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         !absolute_host_path(config.working_directory) ||
         (!config.x_server_directory_path.empty() &&
          !absolute_host_path(config.x_server_directory_path)) ||
+        (!config.log_file_path.empty() && !absolute_host_path(config.log_file_path)) ||
         !valid_guest_path(config.box64_guest_path) ||
         !valid_guest_path(config.wine_guest_path)) {
         plan.error = ProotLaunchError::InvalidPath;
@@ -300,14 +307,16 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         {"WINEPREFIX", "/mnt/nex-prefix"},
         {"WINEARCH", config.prefix_architecture == PrefixArchitecture::Win32
             ? "win32" : "win64"},
-        {"WINEDEBUG", "-all"},
+        {"WINEDEBUG", "+timestamp,+pid,+tid,+err"},
         {"HOME", "/root"},
         {"TMPDIR", "/tmp"},
         {"BOX64_NOBANNER", "1"},
         {"BOX64_LD_LIBRARY_PATH",
             "/usr/lib/box64-x86_64-linux-gnu:/lib/x86_64-linux-gnu:"
             "/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib"},
-        {"BOX64_PATH", "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin"}
+        {"BOX64_PATH", "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin"},
+        {"PATH", "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin"},
+        {"BOX64_LOG", "1"}
     };
     if (!x_server_directory.empty()) {
         plan.environment_overrides.emplace_back(
@@ -343,17 +352,43 @@ ProotLaunchResult launch_proot(const ProotLaunchConfig& config) {
     for (auto& entry : environment) envp.push_back(entry.data());
     envp.push_back(nullptr);
 
+    // Open the log before fork: the child then performs only async-signal-safe
+    // descriptor operations before execve, which is important in the Android VM.
+    int log_fd = -1;
+    if (!config.log_file_path.empty()) {
+        log_fd = open(config.log_file_path.c_str(),
+                      O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
+                      S_IRUSR | S_IWUSR);
+        if (log_fd >= 0) (void)fchmod(log_fd, S_IRUSR | S_IWUSR);
+    }
+
     const pid_t child = fork();
     if (child < 0) {
+        const int error = errno;
+        if (log_fd >= 0) close(log_fd);
         result.error = ProotLaunchError::ForkFailed;
-        result.system_error = errno;
+        result.system_error = error;
         return result;
     }
     if (child == 0) {
-        if (chdir(plan.host_working_directory.c_str()) != 0) _exit(126);
+        if (log_fd >= 0) {
+            (void)dup2(log_fd, STDOUT_FILENO);
+            (void)dup2(log_fd, STDERR_FILENO);
+            close(log_fd);
+            static constexpr char marker[] = "\n[NEX] PRoot process started.\n";
+            (void)write(STDERR_FILENO, marker, sizeof(marker) - 1U);
+        }
+        if (chdir(plan.host_working_directory.c_str()) != 0) {
+            static constexpr char message[] = "[NEX] chdir to guest working directory failed.\n";
+            (void)write(STDERR_FILENO, message, sizeof(message) - 1U);
+            _exit(126);
+        }
         execve(plan.proot_path.c_str(), argv.data(), envp.data());
+        static constexpr char message[] = "[NEX] execve of PRoot failed.\n";
+        (void)write(STDERR_FILENO, message, sizeof(message) - 1U);
         _exit(127);
     }
+    if (log_fd >= 0) close(log_fd);
 
     result.process.pid = static_cast<int>(child);
     return result;
