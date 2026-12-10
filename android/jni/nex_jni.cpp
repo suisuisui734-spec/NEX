@@ -268,6 +268,8 @@ jlongArray native_launch_proot(
     jobjectArray game_arguments,
     jobjectArray environment_names,
     jobjectArray environment_values,
+    jobjectArray drive_host_paths,
+    jobjectArray drive_letter_array,
     jint prefix_architecture) noexcept {
     std::array<jlong, 3> result_values{0, 1, 0};
     try {
@@ -298,20 +300,34 @@ jlongArray native_launch_proot(
             std::vector<std::string> arguments;
             std::vector<std::string> names;
             std::vector<std::string> values;
+            std::vector<std::string> drive_paths;
+            std::vector<std::string> drive_letters;
             const bool arrays_valid =
                 to_string_vector(env, game_arguments, kMaxJniArguments, arguments) &&
                 to_string_vector(env, environment_names, kMaxJniEnvironment, names) &&
-                to_string_vector(env, environment_values, kMaxJniEnvironment, values);
+                to_string_vector(env, environment_values, kMaxJniEnvironment, values) &&
+                to_string_vector(env, drive_host_paths, 16U, drive_paths) &&
+                to_string_vector(env, drive_letter_array, 16U, drive_letters);
+            bool drive_letters_valid = true;
+            for (const auto& letter : drive_letters) {
+                if (letter.size() != 1U) drive_letters_valid = false;
+            }
 
-            if (!paths_valid || !arrays_valid || names.size() != values.size()) {
+            if (!paths_valid || !arrays_valid || names.size() != values.size() ||
+                drive_paths.size() != drive_letters.size() || !drive_letters_valid) {
                 result_values[1] = 9;
             } else {
                 std::vector<const char*> argument_pointers;
                 std::vector<const char*> name_pointers;
                 std::vector<const char*> value_pointers;
+                std::vector<NexProotDriveMapping> drive_mappings;
                 for (const auto& argument : arguments) argument_pointers.push_back(argument.c_str());
                 for (const auto& name : names) name_pointers.push_back(name.c_str());
                 for (const auto& value : values) value_pointers.push_back(value.c_str());
+                for (std::size_t index = 0U; index < drive_paths.size(); ++index) {
+                    drive_mappings.push_back(NexProotDriveMapping{
+                        drive_paths[index].c_str(), drive_letters[index][0]});
+                }
 
                 NexProotLaunchConfig config{};
                 config.proot_path = proot.c_str();
@@ -330,6 +346,8 @@ jlongArray native_launch_proot(
                 config.environment_names = name_pointers.data();
                 config.environment_values = value_pointers.data();
                 config.environment_count = name_pointers.size();
+                config.drive_mappings = drive_mappings.data();
+                config.drive_mapping_count = drive_mappings.size();
 
                 unsigned int launch_error = 0U;
                 int system_error = 0;
