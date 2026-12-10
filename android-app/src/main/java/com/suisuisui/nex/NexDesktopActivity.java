@@ -614,14 +614,28 @@ public final class NexDesktopActivity extends Activity {
                     containerRcFile.getAbsolutePath() + "; game and Explorer use " +
                     box64MaxCpu + " Box64 worker CPUs; wineboot remains isolated at 4.");
 
-            // A completed prefix is persistent across NEX sessions. Avoid repeating
-            // the prefix update on every launch.
+            // A completed prefix is persistent across NEX sessions. Validate the
+            // actual Wine directory structure instead of trusting the marker alone.
             if (isWinePrefixInitialized()) {
                 appendSessionLog("[NEX][WINE] Existing initialized prefix detected; " +
                         "skipping wineboot and preserving the prefix.");
                 startExplorerAndGame();
                 return;
             }
+            String existingPrefixIssue = winePrefixHealthIssue();
+            if (existingPrefixIssue == null) {
+                appendSessionLog("[NEX][WINE][PREFIX] Prefix structure is already healthy, " +
+                        "but its NEX marker is missing. Recovering the marker without " +
+                        "rerunning wineboot or modifying the existing prefix.");
+                if (markWinePrefixInitialized()) {
+                    startExplorerAndGame();
+                } else {
+                    statusView.setText("Wine prefix validasi ulang gagal. Game tidak dijalankan.");
+                }
+                return;
+            }
+            appendSessionLog("[NEX][WINE][PREFIX] Prefix is not initialized or is incomplete: " +
+                    existingPrefixIssue + "; running wineboot --init.");
 
             // The first run uses Wine's explicit --init operation. The bootstrap
             // rcfile and four-core cap are confined to this one-time stage.
