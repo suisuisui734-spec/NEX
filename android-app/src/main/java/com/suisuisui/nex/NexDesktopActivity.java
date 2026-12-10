@@ -501,7 +501,6 @@ public final class NexDesktopActivity extends Activity {
                 android.os.Process.myPid() + System.lineSeparator())
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         sessionLockHandle.getFD().sync();
-        appendSessionLog("[NEX][LIFECYCLE] Exclusive app session lock acquired.");
         return true;
     }
 
@@ -541,6 +540,7 @@ public final class NexDesktopActivity extends Activity {
                 output.write(("NEX diagnostic session started" + System.lineSeparator())
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
+            appendSessionLog("[NEX][LIFECYCLE] Exclusive app session lock acquired.");
             String rootfsPath = required(EXTRA_ROOTFS);
             String box64GuestPath = required(EXTRA_BOX64);
             String wineGuestPath = required(EXTRA_WINE);
