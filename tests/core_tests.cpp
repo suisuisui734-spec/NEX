@@ -183,12 +183,14 @@ int main() {
     const auto rootfs = proot_base / "rootfs";
     const auto prefix_directory = proot_base / "prefix";
     const auto game_directory = proot_base / "game";
+    const auto drive_directory = proot_base / "shared-drive";
     std::filesystem::create_directories(rootfs / "usr/local/bin");
     std::filesystem::create_directories(rootfs / "opt/wine/bin");
     std::filesystem::create_directories(rootfs / "lib");
     std::filesystem::create_directories(rootfs / "tmp");
     std::filesystem::create_directories(prefix_directory);
     std::filesystem::create_directories(game_directory);
+    std::filesystem::create_directories(drive_directory);
     const auto box64_fixture = rootfs / "usr/local/bin/box64";
     const auto wine_fixture = rootfs / "opt/wine/bin/wine64";
     const auto arm64_loader_fixture = rootfs / "lib/ld-linux-aarch64.so.1";
@@ -260,6 +262,34 @@ int main() {
 
     const auto proot_plan = nex::build_proot_launch_plan(proot_config);
     require(proot_plan.valid(), "valid PRoot launch plan is accepted");
+
+    proot_config.drive_mappings = {{'D', drive_directory.string()}};
+    const auto mapped_drive_plan = nex::build_proot_launch_plan(proot_config);
+    require(mapped_drive_plan.valid(), "PRoot accepts a readable D: drive mapping");
+    bool has_drive_mount = false;
+    for (std::size_t index = 0U; index + 1U < mapped_drive_plan.arguments.size(); ++index) {
+        if (mapped_drive_plan.arguments[index] == "-b" &&
+            mapped_drive_plan.arguments[index + 1U] ==
+                drive_directory.string() + ":/mnt/nex-drive-d") {
+            has_drive_mount = true;
+        }
+    }
+    require(has_drive_mount, "PRoot binds the mapped folder to its guest drive mount");
+    proot_config.drive_mappings = {{'C', drive_directory.string()}};
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidPath,
+            "PRoot reserves C: for the Wine system drive");
+    proot_config.drive_mappings = {
+        {'D', drive_directory.string()}, {'D', drive_directory.string()}
+    };
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidPath,
+            "PRoot rejects duplicate drive letters");
+    proot_config.drive_mappings = {{'D', (drive_directory / "missing").string()}};
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidPath,
+            "PRoot rejects a missing mapped host folder");
+    proot_config.drive_mappings.clear();
 
     proot_config.windows_executable = "wine:explorer.exe";
     proot_config.game_arguments = {"/desktop=NEX,1280x720"};
@@ -418,6 +448,9 @@ int main() {
     c_proot_config.windows_executable = game_executable.c_str();
     c_proot_config.working_directory = game_directory.c_str();
     c_proot_config.prefix_architecture = NEX_PREFIX_WIN64;
+    const NexProotDriveMapping c_drive_mapping{drive_directory.c_str(), 'E'};
+    c_proot_config.drive_mappings = &c_drive_mapping;
+    c_proot_config.drive_mapping_count = 1U;
     c_proot_config.game_arguments = proot_c_game_args;
     c_proot_config.game_argument_count = 1U;
     unsigned int proot_c_error = 99U;
