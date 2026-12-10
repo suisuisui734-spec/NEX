@@ -36,6 +36,7 @@ tar -xJf "${SOURCE_ARCHIVE}" --strip-components=1 -C "${SOURCE_DIR}"
 # Wine release tarballs identify the release as "Wine 11.0" in VERSION.
 grep -Eq "^(Wine version |Wine )?${WINE_VERSION}$" "${SOURCE_DIR}/VERSION" ||
   fail "Wine source version mismatch: $(cat "${SOURCE_DIR}/VERSION") (expected ${WINE_VERSION})."
+python3 "${REPO_ROOT}/tools/patch_wine_virtual_desktop.py" "${SOURCE_DIR}"
 
 cd "${SOURCE_DIR}"
 ./configure --prefix=/opt/wine --enable-archs=i386,x86_64
@@ -132,6 +133,7 @@ data={
  "build":{"configure":"--enable-archs=i386,x86_64","prefix":"/opt/wine",
           "build_environment":"Debian 12 Bookworm amd64","no_32bit_unix_runtime":True},
  "entrypoint":"rootfs/opt/wine/bin/wine","sha256":{"wine_loader":binary_sha},
+ "patches":["win32u: guard a null virtual-desktop parent before setting SWP_NOREDRAW"],
  "validation":["Wine --version succeeds","ELF64/x86_64","Bookworm x86_64 glibc interpreter",
                "i386 and x86_64 PE ntdll modules exist","recursive ELF dependencies staged",
                "glibc symbol requirements fit Bookworm 2.36"],
