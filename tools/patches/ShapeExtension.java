@@ -599,8 +599,10 @@ public final class ShapeExtension extends Extension
     public static int[] getEffectiveClip(Window window) {
         try {
             List<Rect> clientClip = getTaggedOrDefault(window, CLIP);
+            List<Rect> defaultClip = defaultRegion(window, CLIP);
             List<Rect> clientBounding = getTaggedOrDefault(window, BOUNDING);
-            return encode(combineRegions(clientClip, clientBounding, INTERSECT));
+            List<Rect> effective = combineRegions(clientClip, defaultClip, INTERSECT);
+            return encode(combineRegions(effective, clientBounding, INTERSECT));
         } catch (BadAlloc ignored) {
             return new int[0];
         }
