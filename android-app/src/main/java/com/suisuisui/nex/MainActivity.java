@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_RUNTIME_PACK = 4102;
     private static final int REQUEST_GAME_FOLDER = 4104;
     private static final int REQUEST_STORAGE_PERMISSION = 4105;
+    private static final int REQUEST_DRIVE_FOLDER = 4106;
     private static final String PREFS_RUNTIME = "nex_runtime_pack";
     private static final String PREFS_SETTINGS = "nex_user_settings";
 
@@ -93,6 +94,8 @@ public final class MainActivity extends Activity {
     private TextView runtimeInstalledView;
     private TextView gameLibraryStatus;
     private TextView containerStatusView;
+    private TextView driveMappingStatusView;
+    private String pendingDriveLetter = "";
     private ContainerManager containerManager;
     private TextView launchStatusView;
     private Button addGameButton;
@@ -330,6 +333,18 @@ public final class MainActivity extends Activity {
         removeContainerButton.setOnClickListener(view -> removeActiveContainer());
         updateContainerStatus();
 
+        LinearLayout driveCard = card(content);
+        driveCard.addView(text("DRIVE MAPPING", 11, COLOR_ACCENT, true));
+        addGap(driveCard, 5);
+        driveCard.addView(text("Folder Windows tambahan", 19, COLOR_TEXT, true));
+        addGap(driveCard, 4);
+        driveMappingStatusView = text("Belum ada drive tambahan.", 12, COLOR_MUTED, false);
+        driveCard.addView(driveMappingStatusView);
+        addGap(driveCard, 10);
+        Button manageDriveButton = addFullButton(driveCard, "Kelola Drive Mapping", false);
+        manageDriveButton.setOnClickListener(view -> showDriveMappingDialog());
+        updateDriveMappingStatus();
+
         prefixPath = hiddenPathField();
         gamePath = hiddenPathField();
         workingDirectory = hiddenPathField();
@@ -405,6 +420,23 @@ public final class MainActivity extends Activity {
         containerStatusView.setText(profile.name + "  •  Box64 " + profile.box64Preset +
                 " (" + profile.box64MaxCpu() + " core)  •  " + resolution +
                 "\nWine prefix: " + profile.prefixPath);
+        updateDriveMappingStatus();
+    }
+
+    private void updateDriveMappingStatus() {
+        if (driveMappingStatusView == null || containerManager == null) return;
+        ContainerManager.Profile profile = containerManager.getActive();
+        if (profile.driveMappings.isEmpty()) {
+            driveMappingStatusView.setText("Belum ada drive tambahan. Tambahkan folder sebagai D: sampai Z:.");
+            return;
+        }
+        StringBuilder summary = new StringBuilder();
+        for (ContainerManager.DriveMapping mapping : profile.driveMappings) {
+            if (summary.length() > 0) summary.append('\n');
+            summary.append(mapping.letter).append(":  ").append(mapping.label)
+                    .append('\n').append(mapping.path);
+        }
+        driveMappingStatusView.setText(summary.toString());
     }
 
     private int resolutionPosition(ContainerManager.Profile profile) {
@@ -456,6 +488,76 @@ public final class MainActivity extends Activity {
                     dialog.dismiss();
                 })
                 .setNegativeButton("Tutup", null)
+                .show();
+    }
+
+    private void showDriveMappingDialog() {
+        ContainerManager.Profile profile = containerManager.getActive();
+        int mappingCount = profile.driveMappings.size();
+        String[] choices = new String[mappingCount + 1];
+        for (int i = 0; i < mappingCount; i++) {
+            ContainerManager.DriveMapping mapping = profile.driveMappings.get(i);
+            choices[i] = mapping.letter + ":  " + mapping.label + "  ·  Hapus";
+        }
+        choices[mappingCount] = "+ Tambahkan folder sebagai drive";
+        new AlertDialog.Builder(this)
+                .setTitle("Drive Mapping · " + profile.name)
+                .setItems(choices, (dialog, which) -> {
+                    if (which == mappingCount) {
+                        showAddDriveMappingDialog();
+                        return;
+                    }
+                    if (which < 0 || which >= mappingCount) return;
+                    String letter = profile.driveMappings.get(which).letter;
+                    new AlertDialog.Builder(this)
+                            .setTitle("Hapus drive " + letter + "?")
+                            .setMessage("Folder tidak dihapus. Hanya tautan drive dari container ini yang dilepas.")
+                            .setPositiveButton("Hapus Mapping", (confirm, selected) -> {
+                                if (containerManager.removeDriveMapping(profile.id, letter)) {
+                                    updateContainerStatus();
+                                    setExecutionStatus("Mapping " + letter + ": dihapus dari " + profile.name + ".");
+                                }
+                            })
+                            .setNegativeButton("Batal", null)
+                            .show();
+                })
+                .setNegativeButton("Tutup", null)
+                .show();
+    }
+
+    private void showAddDriveMappingDialog() {
+        EditText letterInput = new EditText(this);
+        letterInput.setSingleLine(true);
+        letterInput.setHint("D");
+        letterInput.setText("D");
+        new AlertDialog.Builder(this)
+                .setTitle("Pilih huruf drive")
+                .setMessage("Gunakan D sampai Z. C: dicadangkan untuk drive Windows sistem.")
+                .setView(letterInput)
+                .setPositiveButton("Pilih Folder", (dialog, which) -> {
+                    String letter = letterInput.getText().toString().trim().toUpperCase(Locale.ROOT);
+                    if (!letter.matches("[D-Z]")) {
+                        setExecutionStatus("Huruf drive tidak valid. Gunakan D sampai Z.");
+                        return;
+                    }
+                    for (ContainerManager.DriveMapping mapping : containerManager.getActive().driveMappings) {
+                        if (mapping.letter.equals(letter)) {
+                            setExecutionStatus("Drive " + letter + ": sudah digunakan. Hapus mapping lama terlebih dahulu.");
+                            return;
+                        }
+                    }
+                    pendingDriveLetter = letter;
+                    Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    picker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    try {
+                        startActivityForResult(picker, REQUEST_DRIVE_FOLDER);
+                    } catch (RuntimeException error) {
+                        pendingDriveLetter = "";
+                        setExecutionStatus("Pemilih folder tidak tersedia: " + error.getMessage());
+                    }
+                })
+                .setNegativeButton("Batal", null)
                 .show();
     }
 
@@ -950,6 +1052,35 @@ public final class MainActivity extends Activity {
             } catch (SecurityException error) {
                 gameLibraryStatus.setText("Izin membaca folder tidak berhasil disimpan.");
             }
+        } else if (requestCode == REQUEST_DRIVE_FOLDER) {
+            String requestedLetter = pendingDriveLetter;
+            pendingDriveLetter = "";
+            try {
+                getContentResolver().takePersistableUriPermission(selected,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                String documentId = DocumentsContract.getTreeDocumentId(selected);
+                String hostPath = primaryStoragePath(documentId);
+                if (hostPath == null) {
+                    setExecutionStatus("Drive Mapping saat ini mendukung folder pada penyimpanan internal utama. Folder provider/cloud/USB belum didukung.");
+                    return;
+                }
+                File folder = new File(hostPath).getCanonicalFile();
+                if (!folder.isDirectory() || !folder.canRead() || !folder.canExecute()) {
+                    setExecutionStatus("Folder tidak dapat dibaca PRoot. Pilih folder lokal yang bisa diakses aplikasi.");
+                    return;
+                }
+                ContainerManager.Profile active = containerManager.getActive();
+                if (containerManager.addDriveMapping(active.id, requestedLetter,
+                        folder.getAbsolutePath())) {
+                    updateContainerStatus();
+                    setExecutionStatus("Folder berhasil dipetakan sebagai " + requestedLetter + ": pada " + active.name + ".");
+                } else {
+                    setExecutionStatus("Mapping gagal. Pastikan huruf drive belum dipakai dan jumlah mapping belum mencapai 16.");
+                }
+            } catch (Exception error) {
+                setExecutionStatus("Drive Mapping gagal: " +
+                        (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()));
+            }
         }
     }
 
@@ -1183,6 +1314,18 @@ public final class MainActivity extends Activity {
         if (environment == null) return;
 
         ContainerManager.Profile activeProfile = containerManager.getActive();
+        String[] driveHostPaths = new String[activeProfile.driveMappings.size()];
+        String[] driveLetters = new String[activeProfile.driveMappings.size()];
+        for (int index = 0; index < activeProfile.driveMappings.size(); index++) {
+            ContainerManager.DriveMapping mapping = activeProfile.driveMappings.get(index);
+            File mappedFolder = new File(mapping.path);
+            if (!mappedFolder.isDirectory() || !mappedFolder.canRead() || !mappedFolder.canExecute()) {
+                setExecutionStatus("Folder mapping " + mapping.letter + ": tidak tersedia atau izinnya telah dicabut.");
+                return;
+            }
+            driveHostPaths[index] = mapping.path;
+            driveLetters[index] = mapping.letter;
+        }
         Intent intent = new Intent(this, NexDesktopActivity.class);
         intent.putExtra(NexDesktopActivity.EXTRA_BOX64_MAXCPU, activeProfile.box64MaxCpu());
         intent.putExtra(NexDesktopActivity.EXTRA_PROOT, prootPath.getText().toString().trim());
@@ -1199,6 +1342,8 @@ public final class MainActivity extends Activity {
         intent.putExtra(NexDesktopActivity.EXTRA_ARGUMENTS, parseLines(gameArguments));
         intent.putExtra(NexDesktopActivity.EXTRA_ENV_NAMES, environment[0]);
         intent.putExtra(NexDesktopActivity.EXTRA_ENV_VALUES, environment[1]);
+        intent.putExtra(NexDesktopActivity.EXTRA_DRIVE_HOST_PATHS, driveHostPaths);
+        intent.putExtra(NexDesktopActivity.EXTRA_DRIVE_LETTERS, driveLetters);
         intent.putExtra(NexDesktopActivity.EXTRA_PREFIX_ARCH, 1);
         persistUserSettings();
         setExecutionStatus(startGame
