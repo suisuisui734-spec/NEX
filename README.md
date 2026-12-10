@@ -64,7 +64,7 @@ The current main branch assembles the existing PRoot, Debian Bookworm ARM64/glib
 - Runtime Pack assembly: https://github.com/suisuisui734-spec/NEX/actions/runs/48440610837
 - The Android installer UI now displays copy/extraction progress and offers cancellation. Its Android APK is rebuilt by the Android workflow after these changes.
 
-The remaining gate is a real install and launch test on Android hardware. No game compatibility, Mali rendering, FPS or thermal result is claimed yet.
+The Android installer now rejects a package if its required glibc loaders, Box64 support files, Wine x86_64 libraries, WoW64 PE builtin modules, guest mount directories or writable `/tmp` are missing. The same runtime-layout validation runs again before a desktop/game session. This is a structural preflight only: the remaining gate is a real install and launch test on Android hardware. No game compatibility, Mali rendering, FPS or thermal result is claimed yet.
 ## Import Runtime Pack on Android
 
 1. Open the successful [NEX Runtime Pack assembly run](https://github.com/suisuisui734-spec/NEX/actions/runs/48440610837) and download the `nex-android-arm64-wine11-wow64-runtime-pack` artifact.
