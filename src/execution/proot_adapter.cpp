@@ -49,6 +49,11 @@ bool is_directory(const std::string& path) {
     return stat(path.c_str(), &metadata) == 0 && S_ISDIR(metadata.st_mode);
 }
 
+bool is_unix_socket(const std::string& path) {
+    struct stat metadata {};
+    return lstat(path.c_str(), &metadata) == 0 && S_ISSOCK(metadata.st_mode);
+}
+
 bool is_regular_file(const std::string& path) {
     struct stat metadata {};
     return stat(path.c_str(), &metadata) == 0 && S_ISREG(metadata.st_mode);
@@ -100,7 +105,7 @@ bool reserved_environment_name(const std::string& name) {
     return name == "WINEPREFIX" || name == "WINEARCH" ||
            name == "WINEDEBUG" || name == "HOME" || name == "TMPDIR" ||
            name == "BOX64_NOBANNER" || name == "BOX64_LD_LIBRARY_PATH" ||
-           name == "BOX64_PATH";
+           name == "BOX64_PATH" || name == "DISPLAY";
 }
 
 std::vector<std::string> merged_environment(
@@ -142,6 +147,8 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         !absolute_host_path(config.prefix_path) ||
         !absolute_host_path(config.windows_executable) ||
         !absolute_host_path(config.working_directory) ||
+        (!config.x_server_directory_path.empty() &&
+         !absolute_host_path(config.x_server_directory_path)) ||
         !valid_guest_path(config.box64_guest_path) ||
         !valid_guest_path(config.wine_guest_path)) {
         plan.error = ProotLaunchError::InvalidPath;
@@ -164,6 +171,14 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         plan.error = ProotLaunchError::WorkingDirectoryNotFound;
         return plan;
     }
+    if (!config.x_server_directory_path.empty()) {
+        const std::string socket_path = config.x_server_directory_path + "/X0";
+        if (!is_directory(config.x_server_directory_path) ||
+            !is_unix_socket(socket_path)) {
+            plan.error = ProotLaunchError::InvalidPath;
+            return plan;
+        }
+    }
     if (!is_regular_file(config.windows_executable)) {
         plan.error = ProotLaunchError::GameExecutableNotFound;
         return plan;
@@ -173,10 +188,13 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
     std::string prefix;
     std::string game_directory;
     std::string game_executable;
+    std::string x_server_directory;
     if (!canonical_path(config.rootfs_path, rootfs) ||
         !canonical_path(config.prefix_path, prefix) ||
         !canonical_path(config.working_directory, game_directory) ||
-        !canonical_path(config.windows_executable, game_executable)) {
+        !canonical_path(config.windows_executable, game_executable) ||
+        (!config.x_server_directory_path.empty() &&
+         !canonical_path(config.x_server_directory_path, x_server_directory))) {
         plan.error = ProotLaunchError::InvalidPath;
         return plan;
     }
@@ -194,7 +212,8 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
 
     if (rootfs.find(':') != std::string::npos ||
         prefix.find(':') != std::string::npos ||
-        game_directory.find(':') != std::string::npos) {
+        game_directory.find(':') != std::string::npos ||
+        x_server_directory.find(':') != std::string::npos) {
         plan.error = ProotLaunchError::InvalidPath;
         return plan;
     }
@@ -239,6 +258,13 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         config.wine_guest_path,
         "/mnt/nex-game/" + relative_executable
     };
+    if (!x_server_directory.empty()) {
+        const std::vector<std::string> mount_arguments{
+            "-b", x_server_directory + ":/tmp/.X11-unix"
+        };
+        plan.arguments.insert(plan.arguments.begin() + 15,
+                              mount_arguments.begin(), mount_arguments.end());
+    }
     for (const auto& argument : config.game_arguments) {
         if (has_nul(argument)) {
             plan.error = ProotLaunchError::InvalidEnvironment;
@@ -261,6 +287,10 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
             "/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib"},
         {"BOX64_PATH", "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin"}
     };
+    if (!x_server_directory.empty()) {
+        plan.environment_overrides.emplace_back(
+            ProcessEnvironmentVariable{"DISPLAY", ":0"});
+    }
     for (const auto& variable : config.environment_overrides) {
         plan.environment_overrides.emplace_back(variable);
     }

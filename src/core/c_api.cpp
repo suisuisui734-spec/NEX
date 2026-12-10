@@ -333,7 +333,10 @@ void* nex_proot_launch(
             !copy_c_string(config->wine_guest_path, value.wine_guest_path) ||
             !copy_c_string(config->prefix_path, value.prefix_path) ||
             !copy_c_string(config->windows_executable, value.windows_executable) ||
-            !copy_c_string(config->working_directory, value.working_directory)) {
+            !copy_c_string(config->working_directory, value.working_directory) ||
+            (config->x_server_directory_path != nullptr &&
+             !copy_c_string(config->x_server_directory_path,
+                            value.x_server_directory_path))) {
             if (out_launch_error != nullptr) *out_launch_error = 1U;
             return nullptr;
         }

@@ -263,6 +263,7 @@ jlongArray native_launch_proot(
     jstring prefix_path,
     jstring windows_executable,
     jstring working_directory,
+    jstring x_server_directory_path,
     jobjectArray game_arguments,
     jobjectArray environment_names,
     jobjectArray environment_values,
@@ -279,6 +280,7 @@ jlongArray native_launch_proot(
             std::string prefix;
             std::string executable;
             std::string working;
+            std::string x_server_directory;
             const bool paths_valid =
                 to_utf8(env, proot_path, proot) &&
                 to_utf8(env, rootfs_path, rootfs) &&
@@ -286,7 +288,9 @@ jlongArray native_launch_proot(
                 to_utf8(env, wine_guest_path, wine) &&
                 to_utf8(env, prefix_path, prefix) &&
                 to_utf8(env, windows_executable, executable) &&
-                to_utf8(env, working_directory, working);
+                to_utf8(env, working_directory, working) &&
+                (x_server_directory_path == nullptr ||
+                 to_utf8(env, x_server_directory_path, x_server_directory));
 
             std::vector<std::string> arguments;
             std::vector<std::string> names;
@@ -314,6 +318,8 @@ jlongArray native_launch_proot(
                 config.prefix_path = prefix.c_str();
                 config.windows_executable = executable.c_str();
                 config.working_directory = working.c_str();
+                config.x_server_directory_path = x_server_directory.empty()
+                    ? nullptr : x_server_directory.c_str();
                 config.prefix_architecture = static_cast<unsigned int>(prefix_architecture);
                 config.game_arguments = argument_pointers.data();
                 config.game_argument_count = argument_pointers.size();

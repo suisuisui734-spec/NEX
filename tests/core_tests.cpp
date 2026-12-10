@@ -9,7 +9,11 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <cstring>
 #include <stdlib.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 static void require(bool condition, const char* message) {
     if (!condition) {
@@ -211,6 +215,38 @@ int main() {
     proot_config.prefix_architecture = nex::PrefixArchitecture::Win64;
     proot_config.game_arguments = {"argument with spaces", "--native-test"};
     proot_config.environment_overrides = {{"DXVK_ASYNC", "1"}};
+
+    const auto x_server_directory = proot_base / "x11";
+    std::filesystem::create_directories(x_server_directory);
+    const auto x_server_socket_path = x_server_directory / "X0";
+    const int x_server_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    require(x_server_fd >= 0, "create test X11 socket");
+    sockaddr_un x_server_address{};
+    x_server_address.sun_family = AF_UNIX;
+    const std::string socket_path_text = x_server_socket_path.string();
+    require(socket_path_text.size() < sizeof(x_server_address.sun_path),
+            "test X11 socket path fits sockaddr_un");
+    std::memcpy(x_server_address.sun_path, socket_path_text.c_str(),
+                socket_path_text.size() + 1U);
+    require(::bind(x_server_fd, reinterpret_cast<sockaddr*>(&x_server_address),
+                   sizeof(x_server_address)) == 0, "bind test X11 socket");
+    require(::listen(x_server_fd, 1) == 0, "listen on test X11 socket");
+    proot_config.x_server_directory_path = x_server_directory.string();
+
+    const auto desktop_plan = nex::build_proot_launch_plan(proot_config);
+    require(desktop_plan.valid(), "PRoot accepts a live X11 socket directory");
+    require(desktop_plan.arguments[15] == "-b" &&
+            desktop_plan.arguments[16] == x_server_directory.string() +
+                ":/tmp/.X11-unix",
+            "PRoot bind-mounts the Android X11 socket directory");
+    bool has_display = false;
+    for (const auto& variable : desktop_plan.environment_overrides) {
+        if (variable.name == "DISPLAY" && variable.value == ":0") has_display = true;
+    }
+    require(has_display, "PRoot exports DISPLAY=:0 when X11 is enabled");
+    proot_config.x_server_directory_path.clear();
+    ::close(x_server_fd);
+    std::filesystem::remove(x_server_socket_path);
 
     const auto proot_plan = nex::build_proot_launch_plan(proot_config);
     require(proot_plan.valid(), "valid PRoot launch plan is accepted");

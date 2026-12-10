@@ -29,6 +29,7 @@ struct ProotLaunchConfig {
     std::string prefix_path;
     std::string windows_executable;
     std::string working_directory;
+    std::string x_server_directory_path;
     PrefixArchitecture prefix_architecture{PrefixArchitecture::Win64};
     std::vector<std::string> game_arguments;
     std::vector<ProcessEnvironmentVariable> environment_overrides;

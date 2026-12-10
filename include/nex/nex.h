@@ -76,6 +76,7 @@ typedef struct NexProotLaunchConfig {
     const char* prefix_path;
     const char* windows_executable;
     const char* working_directory;
+    const char* x_server_directory_path; /* optional directory containing X0 */
     unsigned int prefix_architecture;
     const char* const* game_arguments;
     size_t game_argument_count;
