@@ -66,11 +66,30 @@ jobs:
           # Restore the Android executable bit after its checksum has been verified.
           chmod 0755 "$STAGE/components/proot/bin/proot"
           tar --zstd --no-same-owner -xf "$ROOTFS_ART/nex-rootfs-bookworm-box64-arm64.tar.zst" -C "$STAGE"
-          tar --zstd --no-same-owner -xf "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst" -C "$STAGE"
+          # Preserve Debian merged-/usr directory symlinks such as /lib -> usr/lib.
+          # The Wine overlay contains its own rootfs/lib directory for x86_64 libs;
+          # extracting it must populate /usr/lib, not replace the ARM64 /lib symlink.
+          tar --zstd --no-same-owner --keep-directory-symlink -xf "$WINE_ART/nex-wine-11-wow64-x86_64.tar.zst" -C "$STAGE"
 
           test -x "$STAGE/components/proot/bin/proot"
           test -x "$STAGE/rootfs/usr/local/bin/box64"
           test -x "$STAGE/rootfs/opt/wine/bin/wine"
+          # The ARM64 Box64 interpreter must remain visible after merging x86_64 libs.
+          test -e "$STAGE/rootfs/lib/ld-linux-aarch64.so.1" || {
+            echo "The Wine overlay hid the Debian ARM64 glibc loader."
+            ls -ld "$STAGE/rootfs/lib" "$STAGE/rootfs/usr/lib" || true
+            exit 1
+          }
+          readelf -h "$STAGE/rootfs/lib/ld-linux-aarch64.so.1" |
+            grep -Eq 'Machine:[[:space:]]+AArch64' || {
+              echo "The preserved ARM64 glibc loader has the wrong ELF machine."
+              exit 1
+            }
+          readelf -l "$STAGE/rootfs/usr/local/bin/box64" |
+            grep -Fq '/lib/ld-linux-aarch64.so.1' || {
+              echo "Box64 no longer declares the expected ARM64 glibc interpreter."
+              exit 1
+            }
 
           echo "Wine ELF header and program headers:"
           readelf -h "$STAGE/rootfs/opt/wine/bin/wine"
