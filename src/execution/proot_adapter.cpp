@@ -1,11 +1,13 @@
 #include "nex/execution/proot_adapter.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <limits.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <sys/stat.h>
@@ -59,7 +61,7 @@ bool is_wine_builtin_executable(const std::string& value) {
     if (value.compare(0U, prefix.size(), prefix) != 0) return false;
     const std::string_view name(value.data() + prefix.size(), value.size() - prefix.size());
     if (name.empty() || name.find('/') != std::string_view::npos ||
-        name.find('\\\\') != std::string_view::npos ||
+        name.find('\\') != std::string_view::npos ||
         name.find(':') != std::string_view::npos || name == "." || name == "..") {
         return false;
     }
