@@ -696,18 +696,28 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
+    private String runtimeReadinessIssue() {
+        if (prootPath == null || rootfsPath == null ||
+                box64Path == null || winePath == null) {
+            return "Path Runtime Pack belum dipulihkan.";
+        }
+        return RuntimePackManager.validateInstalledRuntime(
+                new File(prootPath.getText().toString().trim()),
+                new File(rootfsPath.getText().toString().trim()),
+                new File(box64Path.getText().toString().trim()),
+                new File(winePath.getText().toString().trim()));
+    }
+
     private boolean isRuntimeInstalled() {
-        return isExecutableFile(prootPath.getText().toString()) &&
-                new File(rootfsPath.getText().toString()).isDirectory() &&
-                isExecutableFile(box64Path.getText().toString()) &&
-                isExecutableFile(winePath.getText().toString());
+        return runtimeReadinessIssue() == null;
     }
 
     private void updateRuntimeInstalledView() {
-        boolean installed = isRuntimeInstalled();
+        String problem = runtimeReadinessIssue();
+        boolean installed = problem == null;
         runtimeInstalledView.setText(installed
-                ? "RUNTIME TERPASANG  •  PRoot + Box64 + Wine"
-                : "RUNTIME BELUM DIPASANG");
+                ? "RUNTIME SIAP  •  PRoot + glibc + Box64 + Wine"
+                : "RUNTIME BELUM SIAP  •  " + problem);
         runtimeInstalledView.setTextColor(installed ? COLOR_ACCENT : COLOR_MUTED);
     }
 
@@ -1532,8 +1542,9 @@ public final class MainActivity extends Activity {
         String executable = game != null && startGame
                 ? game.executable : gamePath.getText().toString().trim();
         String workdir = game != null ? game.root : workingDirectory.getText().toString().trim();
-        if (!isRuntimeInstalled()) {
-            setExecutionStatus("Runtime Pack belum lengkap.");
+        String runtimeProblem = runtimeReadinessIssue();
+        if (runtimeProblem != null) {
+            setExecutionStatus("Runtime Pack belum siap: " + runtimeProblem);
             return;
         }
         if (prefix.isEmpty() || workdir.isEmpty() ||
@@ -1639,10 +1650,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateLaunchControls() {
-        boolean runtimeReady = isExecutableFile(prootPath.getText().toString()) &&
-                new File(rootfsPath.getText().toString()).isDirectory() &&
-                isExecutableFile(box64Path.getText().toString()) &&
-                isExecutableFile(winePath.getText().toString());
+        boolean runtimeReady = runtimeReadinessIssue() == null;
         if (launchButton != null) {
             launchButton.setEnabled(runtimeReady && processHandle == 0L &&
                     !runtimePackInProgress);
