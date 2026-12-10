@@ -650,9 +650,11 @@ public final class NexDesktopActivity extends Activity {
                     sessionLogFile.getAbsolutePath(),
                     new String[] {"-i"}, bootEnvironment[0], bootEnvironment[1], sessionArchitecture);
             if (!boot.success()) {
-                appendSessionLog("[NEX] wineboot launch rejected: code=" +
+                appendSessionLog("[NEX][WINE][PREFIX] wineboot launch rejected: " +
+                        describeLaunchError(boot.launchError) + " · code=" +
                         boot.launchError + " errno=" + boot.systemError);
-                statusView.setText("Wineboot gagal diluncurkan · kode " +
+                statusView.setText("Wineboot gagal: " +
+                        describeLaunchError(boot.launchError) + " · code " +
                         boot.launchError + " · errno " + boot.systemError +
                         " · tekan LOG untuk menyalin diagnostik.");
                 return;
@@ -879,6 +881,24 @@ public final class NexDesktopActivity extends Activity {
         }
     }
 
+    private String describeLaunchError(int code) {
+        switch (code) {
+            case 1: return "path atau parameter tidak valid";
+            case 2: return "executable PRoot tidak tersedia";
+            case 3: return "Linux rootfs tidak ditemukan";
+            case 4: return "Box64 tidak ditemukan atau bukan executable";
+            case 5: return "Wine guest tidak ditemukan atau bukan executable";
+            case 6: return "Wine prefix tidak ditemukan";
+            case 7: return "Windows EXE tidak ditemukan";
+            case 8: return "folder kerja game tidak ditemukan";
+            case 9: return "environment launch ditolak";
+            case 10: return "proses PRoot gagal dibuat";
+            case 11: return "direktori temporary PRoot gagal dibuat";
+            case 12: return "loader glibc ARM64 tidak ditemukan";
+            default: return "kesalahan launch tidak dikenal";
+        }
+    }
+
     private void startExplorerAndGame() {
         if (isFinishing() || isDestroyed()) return;
         try {
@@ -915,30 +935,43 @@ public final class NexDesktopActivity extends Activity {
             statusView.setText("Explorer berjalan · menunggu jendela X11...");
             appendSessionLog("[NEX] Explorer process launched; waiting for mapped X11 windows.");
         } else {
-            statusView.setText("Desktop Explorer gagal · kode " + shell.launchError +
-                    " · errno " + shell.systemError);
+            appendSessionLog("[NEX][DESKTOP] Explorer launch rejected: " +
+                    describeLaunchError(shell.launchError) + " · code=" +
+                    shell.launchError + " errno=" + shell.systemError);
+            statusView.setText("Desktop Explorer gagal: " +
+                    describeLaunchError(shell.launchError) + " · code " +
+                    shell.launchError + " · errno " + shell.systemError);
         }
         scheduleProcessPoll();
     }
 
     private void launchGameProcess() {
         if (isFinishing() || isDestroyed()) return;
+        String executable = required(EXTRA_EXECUTABLE);
+        String[] gameArguments = getIntent().getStringArrayExtra(EXTRA_ARGUMENTS);
+        if (gameArguments == null) gameArguments = new String[0];
+        appendSessionLog("[NEX][GAME] Launch requested: exe=" + executable +
+                " workdir=" + sessionWorkdir + " arguments=" + gameArguments.length +
+                " mappedDrives=" + sessionDriveLetters.length);
         NexBridge.ProotLaunchResult launch = NexBridge.launchProot(
                 required(EXTRA_PROOT), sessionRootfsPath, required(EXTRA_BOX64),
                 required(EXTRA_WINE), required(EXTRA_PREFIX),
-                required(EXTRA_EXECUTABLE), sessionWorkdir, sessionSocketPath,
+                executable, sessionWorkdir, sessionSocketPath,
                 sessionLogFile.getAbsolutePath(),
-                getIntent().getStringArrayExtra(EXTRA_ARGUMENTS) == null
-                        ? new String[0] : getIntent().getStringArrayExtra(EXTRA_ARGUMENTS),
-                sessionEnvironmentNames, sessionEnvironmentValues,
+                gameArguments, sessionEnvironmentNames, sessionEnvironmentValues,
                 sessionDriveHostPaths, sessionDriveLetters, sessionArchitecture);
         if (!launch.success()) {
-            statusView.setText("Game gagal diluncurkan · kode " + launch.launchError +
-                    " · errno " + launch.systemError);
+            appendSessionLog("[NEX][GAME] Launch rejected: " +
+                    describeLaunchError(launch.launchError) + " · code=" +
+                    launch.launchError + " errno=" + launch.systemError);
+            statusView.setText("Game gagal: " +
+                    describeLaunchError(launch.launchError) + " · code " +
+                    launch.launchError + " · errno " + launch.systemError);
             scheduleProcessPoll();
             return;
         }
         processHandle = launch.handle;
+        appendSessionLog("[NEX][GAME] PRoot process started; handle=" + processHandle);
         statusView.setText(desktopShellHandle != 0L
                 ? "Desktop Wine aktif · game sedang dimulai..."
                 : "X Server aktif · game sedang dimulai...");
@@ -1151,6 +1184,8 @@ public final class NexDesktopActivity extends Activity {
             } else if (game.completed()) {
                 NexBridge.destroyProcess(processHandle);
                 processHandle = 0L;
+                appendSessionLog("[NEX][GAME] Process completed: exit=" + game.exitCode +
+                        " signal=" + game.terminationSignal);
                 statusView.setText("Game berhenti · exit " + game.exitCode +
                         " · signal " + game.terminationSignal);
             } else {
