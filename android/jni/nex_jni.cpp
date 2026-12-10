@@ -432,7 +432,7 @@ JNINativeMethod methods[] = {
      const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;IIZ)[J"),
      reinterpret_cast<void*>(native_launch_compatibility)},
     {const_cast<char*>("nativeLaunchProot"),
-     const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;I)[J"),
+     const_cast<char*>("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;I)[J"),
      reinterpret_cast<void*>(native_launch_proot)},
     {const_cast<char*>("nativePollProcess"), const_cast<char*>("(J[I)I"),
      reinterpret_cast<void*>(native_poll_process)},
