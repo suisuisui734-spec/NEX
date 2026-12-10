@@ -269,13 +269,14 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
 
     for (std::size_t index = 0U; index < config.environment_overrides.size(); ++index) {
         const auto& variable = config.environment_overrides[index];
-        const bool valid_bootstrap_rcfile =
+        const bool valid_managed_rcfile =
             variable.name == "BOX64_RCFILE" &&
-            variable.value == "/tmp/nex-box64-bootstrap.box64rc";
+            (variable.value == "/tmp/nex-box64-bootstrap.box64rc" ||
+             variable.value == "/tmp/nex-container.box64rc");
         if (!valid_environment_name(variable.name) ||
             has_nul(variable.value) ||
-            (reserved_environment_name(variable.name) && !valid_bootstrap_rcfile) ||
-            (variable.name == "BOX64_RCFILE" && !valid_bootstrap_rcfile)) {
+            (reserved_environment_name(variable.name) && !valid_managed_rcfile) ||
+            (variable.name == "BOX64_RCFILE" && !valid_managed_rcfile)) {
             plan.error = ProotLaunchError::InvalidEnvironment;
             return plan;
         }
