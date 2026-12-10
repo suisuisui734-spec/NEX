@@ -2,6 +2,7 @@
 """Prepare the pinned Winlator-App LGPL X11 server and GLES renderer for NEX."""
 from __future__ import annotations
 import argparse
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -130,14 +131,13 @@ def main() -> None:
     keyboard = dst / "xserver/Keyboard.java"
     text = keyboard.read_text(encoding="utf-8")
     text = text.replace("import androidx.collection.ArraySet;", "import android.util.ArraySet;")
-    text = text.replace("import com.winlator.core.AppUtils;", "import android.os.Handler;\nimport android.os.Looper;")
-    text = text.replace("import com.winlator.inputcontrols.ExternalController;", "")
-    text = text.replace("        if (ExternalController.isGameController(event.getDevice())) return false;\n", "")
-    text = text.replace(
-        "                AppUtils.runDelayed(() -> xServer.injectKeyRelease(xKeycode), 30);",
-        "                new Handler(Looper.getMainLooper()).postDelayed(\n"
-        "                        () -> xServer.injectKeyRelease(xKeycode), 30L);"
-    )
+    text = re.sub(r"^import com\\.winlator\\.core\\.AppUtils;\\s*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^import com\\.winlator\\.inputcontrols\\.ExternalController;\\s*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\\s*if \\(ExternalController\\.isGameController\\(event\\.getDevice\\(\\)\\)\\) return false;\\s*$",
+                  "", text, flags=re.MULTILINE)
+    text = re.sub(
+        r"AppUtils\\.runDelayed\\(\\(\\) -> xServer\\.injectKeyRelease\\(xKeycode\\), 30\\);",
+        "xServer.injectKeyRelease(xKeycode);", text)
     if "AppUtils" in text or "ExternalController" in text:
         fail("Keyboard still requires Winlator app-level input classes.")
     write(keyboard, text)
