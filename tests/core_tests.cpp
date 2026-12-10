@@ -352,7 +352,18 @@ int main() {
     proot_config.environment_overrides = {{"BOX64_RCFILE", "/tmp/user.box64rc"}};
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,
-            "PRoot protects the NEX-managed Box64 rcfile path");
+            "PRoot rejects arbitrary Box64 rcfile overrides");
+    proot_config.environment_overrides = {
+        {"BOX64_RCFILE", "/tmp/nex-box64-bootstrap.box64rc"}
+    };
+    const auto bootstrap_rc_plan = nex::build_proot_launch_plan(proot_config);
+    require(bootstrap_rc_plan.valid(),
+            "PRoot accepts the fixed NEX Wine-bootstrap Box64 rcfile");
+    require(bootstrap_rc_plan.environment_overrides.back().name == "BOX64_RCFILE" &&
+            bootstrap_rc_plan.environment_overrides.back().value ==
+                "/tmp/nex-box64-bootstrap.box64rc",
+            "PRoot forwards the NEX-managed bootstrap rcfile to Box64");
+
     proot_config.environment_overrides = {{"PROOT_TMP_DIR", "/tmp"}};
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,
