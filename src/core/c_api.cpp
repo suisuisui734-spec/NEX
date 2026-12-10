@@ -31,6 +31,7 @@ struct NexProcessHandle {
 
 constexpr std::size_t kMaxGameArguments = 1024U;
 constexpr std::size_t kMaxEnvironmentEntries = 128U;
+constexpr std::size_t kMaxDriveMappings = 16U;
 constexpr std::size_t kMaxStringLength = 32768U;
 
 bool copy_c_string(const char* source, std::string& destination) {
@@ -316,9 +317,11 @@ void* nex_proot_launch(
         config->prefix_architecture > NEX_PREFIX_WIN64 ||
         config->game_argument_count > kMaxGameArguments ||
         config->environment_count > kMaxEnvironmentEntries ||
+        config->drive_mapping_count > kMaxDriveMappings ||
         (config->game_argument_count > 0U && config->game_arguments == nullptr) ||
         (config->environment_count > 0U &&
-         (config->environment_names == nullptr || config->environment_values == nullptr))) {
+         (config->environment_names == nullptr || config->environment_values == nullptr)) ||
+        (config->drive_mapping_count > 0U && config->drive_mappings == nullptr)) {
         if (out_launch_error != nullptr) *out_launch_error = 1U;
         return nullptr;
     }
@@ -351,6 +354,17 @@ void* nex_proot_launch(
                 return nullptr;
             }
             value.game_arguments.emplace_back(config->game_arguments[index]);
+        }
+
+        value.drive_mappings.reserve(config->drive_mapping_count);
+        for (std::size_t index = 0U; index < config->drive_mapping_count; ++index) {
+            std::string host_path;
+            if (!copy_c_string(config->drive_mappings[index].host_path, host_path)) {
+                if (out_launch_error != nullptr) *out_launch_error = 9U;
+                return nullptr;
+            }
+            value.drive_mappings.push_back(nex::ProotDriveMapping{
+                config->drive_mappings[index].drive_letter, std::move(host_path)});
         }
 
         value.environment_overrides.reserve(config->environment_count);
