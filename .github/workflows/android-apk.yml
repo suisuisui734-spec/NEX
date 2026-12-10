@@ -13,6 +13,8 @@ on:
       - 'src/**'
       - 'tools/vendor_winlator_xserver.py'
       - 'tools/patches/**'
+      - '.github/workflows/android-apk.yml'
+      - 'tools/patches/**'
   pull_request:
     branches: [main]
     paths:
