@@ -60,6 +60,7 @@ def patch_text(source: str, max_cpu: int = 8) -> str:
 
         if current in TARGET_SECTIONS and SETTING_RE.match(line):
             output.append(f"BOX64_MAXCPU={max_cpu} ; NEX ARM64 mobile profile")
+            inserted.add(current)
         else:
             output.append(line)
 
