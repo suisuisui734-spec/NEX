@@ -327,7 +327,8 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
             "/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib"},
         {"BOX64_PATH", "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin"},
         {"PATH", "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin"},
-        {"BOX64_LOG", "1"}
+        {"BOX64_LOG", "1"},
+        {"WINEDLLPATH", "/opt/wine/lib/wine"}
     };
     if (!config.log_file_path.empty()) {
         const auto separator = config.log_file_path.find_last_of('/');
