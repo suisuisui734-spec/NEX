@@ -68,6 +68,11 @@ typedef struct NexProcessResult {
     int system_error;
 } NexProcessResult;
 
+typedef struct NexProotDriveMapping {
+    const char* host_path;
+    char drive_letter;
+} NexProotDriveMapping;
+
 typedef struct NexProotLaunchConfig {
     const char* proot_path;
     const char* rootfs_path;
@@ -84,6 +89,8 @@ typedef struct NexProotLaunchConfig {
     const char* const* environment_values;
     size_t environment_count;
     const char* log_file_path; /* optional host-side append-only PRoot/Box64/Wine log */
+    const NexProotDriveMapping* drive_mappings; /* optional D:..Z: folder mounts */
+    size_t drive_mapping_count;
 } NexProotLaunchConfig;
 
 void* nex_runtime_create(void);
