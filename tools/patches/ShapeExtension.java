@@ -177,7 +177,7 @@ public final class ShapeExtension extends Extension
         client.skipRequest();
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
-            outputStream.writeByte(0);
+            outputStream.writeByte((byte)0);
             outputStream.writeShort(client.getSequenceNumber());
             outputStream.writeInt(0);
             outputStream.writeShort(MAJOR_VERSION);
@@ -340,7 +340,7 @@ public final class ShapeExtension extends Extension
         }
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
-            outputStream.writeByte(enabled ? 1 : 0);
+            outputStream.writeByte((byte)(enabled ? 1 : 0));
             outputStream.writeShort(client.getSequenceNumber());
             outputStream.writeInt(0);
             outputStream.writePad(24);
@@ -360,7 +360,7 @@ public final class ShapeExtension extends Extension
 
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
-            outputStream.writeByte(2); // YXSorted order
+            outputStream.writeByte((byte)2); // YXSorted order
             outputStream.writeShort(client.getSequenceNumber());
             outputStream.writeInt(rectangles.size() * 2);
             outputStream.writeInt(rectangles.size());
@@ -493,10 +493,10 @@ public final class ShapeExtension extends Extension
 
     private static void writeExtents(XOutputStream outputStream, int[] extents)
             throws IOException {
-        outputStream.writeShort(extents[0]);
-        outputStream.writeShort(extents[1]);
-        outputStream.writeShort(extents[2]);
-        outputStream.writeShort(extents[3]);
+        outputStream.writeShort((short)extents[0]);
+        outputStream.writeShort((short)extents[1]);
+        outputStream.writeShort((short)extents[2]);
+        outputStream.writeShort((short)extents[3]);
     }
 
     private static int[] extents(List<Rect> region) {
