@@ -370,19 +370,81 @@ public final class NexDesktopActivity extends Activity {
         return new File(prefix, ".nex-wine-initialized");
     }
 
+    private String winePrefixHealthIssue() throws java.io.IOException {
+        File prefix = new File(required(EXTRA_PREFIX)).getCanonicalFile();
+        if (!prefix.isDirectory()) {
+            return "Direktori Wine prefix tidak ditemukan.";
+        }
+
+        File systemRegistry = new File(prefix, "system.reg");
+        File userRegistry = new File(prefix, "user.reg");
+        if (!systemRegistry.isFile() || systemRegistry.length() == 0L ||
+                !userRegistry.isFile() || userRegistry.length() == 0L) {
+            return "Registry system.reg/user.reg belum dibuat atau kosong.";
+        }
+
+        File windowsDirectory = new File(prefix, "drive_c/windows");
+        File system32Directory = new File(windowsDirectory, "system32");
+        if (!windowsDirectory.isDirectory() || !system32Directory.isDirectory()) {
+            return "Struktur drive_c/windows/system32 belum lengkap.";
+        }
+
+        File dosDevices = new File(prefix, "dosdevices");
+        if (!dosDevices.isDirectory()) {
+            return "Direktori dosdevices belum dibuat Wine.";
+        }
+
+        File cDrive = new File(dosDevices, "c:");
+        try {
+            android.system.StructStat metadata =
+                    android.system.Os.lstat(cDrive.getAbsolutePath());
+            boolean symbolicLink =
+                    (metadata.st_mode & android.system.OsConstants.S_IFMT) ==
+                            android.system.OsConstants.S_IFLNK;
+            if (!symbolicLink) {
+                return "dosdevices/c: bukan symbolic link Wine yang diharapkan.";
+            }
+        } catch (android.system.ErrnoException error) {
+            if (error.errno == android.system.OsConstants.ENOENT) {
+                return "Mapping drive C: Wine belum dibuat.";
+            }
+            throw new java.io.IOException(
+                    "Tidak bisa memeriksa mapping drive C: " + error.getMessage(), error);
+        }
+
+        File expectedDriveC = new File(prefix, "drive_c").getCanonicalFile();
+        File actualDriveC;
+        try {
+            actualDriveC = cDrive.getCanonicalFile();
+        } catch (java.io.IOException error) {
+            return "Mapping drive C: tidak dapat diresolusikan: " + error.getMessage();
+        }
+        if (!actualDriveC.equals(expectedDriveC) || !actualDriveC.isDirectory()) {
+            return "Mapping dosdevices/c: tidak mengarah ke drive_c milik prefix ini.";
+        }
+        return null;
+    }
+
     private boolean isWinePrefixInitialized() throws java.io.IOException {
         File prefix = new File(required(EXTRA_PREFIX)).getCanonicalFile();
         File marker = new File(prefix, ".nex-wine-initialized");
-        File systemRegistry = new File(prefix, "system.reg");
-        File userRegistry = new File(prefix, "user.reg");
-        File windowsDirectory = new File(prefix, "drive_c/windows");
         return marker.isFile() && marker.length() > 0L &&
-                systemRegistry.isFile() && systemRegistry.length() > 0L &&
-                userRegistry.isFile() && userRegistry.length() > 0L &&
-                windowsDirectory.isDirectory();
+                winePrefixHealthIssue() == null;
     }
 
-    private void markWinePrefixInitialized() {
+    private boolean markWinePrefixInitialized() {
+        String healthIssue;
+        try {
+            healthIssue = winePrefixHealthIssue();
+        } catch (java.io.IOException error) {
+            healthIssue = "Pemeriksaan prefix gagal: " + error.getMessage();
+        }
+        if (healthIssue != null) {
+            appendSessionLog("[NEX][WINE][PREFIX] wineboot exited successfully, " +
+                    "but prefix validation failed: " + healthIssue);
+            return false;
+        }
+
         File temporary = null;
         try {
             File marker = prefixInitializationMarker();
@@ -404,13 +466,14 @@ public final class NexDesktopActivity extends Activity {
             }
             appendSessionLog("[NEX][WINE] Prefix initialization marker committed.");
         } catch (java.io.IOException error) {
-            appendSessionLog("[NEX][WINE] Prefix initialized, but marker write failed: " +
+            appendSessionLog("[NEX][WINE] Prefix is structurally valid, but marker write failed: " +
                     error.getMessage() + "; next launch will safely re-run initialization.");
             if (temporary != null && temporary.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 temporary.delete();
             }
         }
+        return true;
     }
 
     private void startDesktopSession() {
@@ -965,8 +1028,16 @@ public final class NexDesktopActivity extends Activity {
                 NexBridge.destroyProcess(prefixInitHandle);
                 prefixInitHandle = 0L;
                 if (boot.exitCode == 0 && boot.terminationSignal == 0) {
-                    markWinePrefixInitialized();
-                    startExplorerAndGame();
+                    if (markWinePrefixInitialized()) {
+                        appendSessionLog("[NEX][WINE][PREFIX] Prefix structure verified: " +
+                                "registry files, Windows system32 and dosdevices/c: are valid.");
+                        startExplorerAndGame();
+                    } else {
+                        String issue = winePrefixHealthIssue();
+                        statusView.setText("Wineboot selesai, tetapi Wine prefix belum sehat: " +
+                                (issue == null ? "validasi prefix gagal." : issue) +
+                                " Game tidak dijalankan. Tekan LOG untuk diagnostik.");
+                    }
                 } else {
                     appendSessionLog("[NEX] wineboot exited: code=" + boot.exitCode +
                             " signal=" + boot.terminationSignal);
