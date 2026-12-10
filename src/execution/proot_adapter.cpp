@@ -126,7 +126,7 @@ bool reserved_environment_name(const std::string& name) {
            name == "WINEDEBUG" || name == "HOME" || name == "TMPDIR" ||
            name == "PROOT_TMP_DIR" || name == "BOX64_NOBANNER" ||
            name == "BOX64_LD_LIBRARY_PATH" || name == "BOX64_PATH" ||
-           name == "BOX64_RCFILE" || name == "DISPLAY";
+           name == "DISPLAY";
 }
 
 std::vector<std::string> merged_environment(
@@ -269,8 +269,13 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
 
     for (std::size_t index = 0U; index < config.environment_overrides.size(); ++index) {
         const auto& variable = config.environment_overrides[index];
+        const bool valid_bootstrap_rcfile =
+            variable.name == "BOX64_RCFILE" &&
+            variable.value == "/tmp/nex-box64-bootstrap.box64rc";
         if (!valid_environment_name(variable.name) ||
-            has_nul(variable.value) || reserved_environment_name(variable.name)) {
+            has_nul(variable.value) ||
+            (reserved_environment_name(variable.name) && !valid_bootstrap_rcfile) ||
+            (variable.name == "BOX64_RCFILE" && !valid_bootstrap_rcfile)) {
             plan.error = ProotLaunchError::InvalidEnvironment;
             return plan;
         }
