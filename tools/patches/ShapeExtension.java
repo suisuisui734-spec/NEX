@@ -361,7 +361,7 @@ public final class ShapeExtension extends Extension
 
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
-            outputStream.writeByte(3); // YXBanded order
+            outputStream.writeByte(2); // YXSorted order
             outputStream.writeShort(client.getSequenceNumber());
             outputStream.writeInt(rectangles.size() * 2);
             outputStream.writeInt(rectangles.size());
@@ -558,11 +558,9 @@ public final class ShapeExtension extends Extension
         if (cells > MAX_GRID_CELLS) throw new BadAlloc();
 
         ArrayList<Rect> output = new ArrayList<>();
-        HashMap<Long, Rect> previousBand = new HashMap<>();
         for (int yi = 0; yi + 1 < ys.size(); yi++) {
             int y = ys.get(yi);
             int nextY = ys.get(yi + 1);
-            HashMap<Long, Rect> currentBand = new HashMap<>();
             int runStart = -1;
             for (int xi = 0; xi + 1 < xs.size(); xi++) {
                 int x = xs.get(xi);
@@ -580,24 +578,11 @@ public final class ShapeExtension extends Extension
                 if (include && runStart < 0) runStart = x;
                 if ((!include || xi + 2 == xs.size()) && runStart >= 0) {
                     int right = include && xi + 2 == xs.size() ? nextX : x;
-                    long key = (((long)runStart) << 32) ^ (right - runStart);
-                    Rect previous = previousBand.get(key);
-                    if (previous != null && previous.bottom() == y) {
-                        Rect extended = new Rect(previous.x, previous.y, previous.width,
-                                previous.height + nextY - y);
-                        int index = output.indexOf(previous);
-                        if (index >= 0) output.set(index, extended);
-                        currentBand.put(key, extended);
-                    } else {
-                        Rect created = new Rect(runStart, y, right - runStart, nextY - y);
-                        output.add(created);
-                        currentBand.put(key, created);
-                    }
+                    output.add(new Rect(runStart, y, right - runStart, nextY - y));
                     runStart = -1;
+                    if (output.size() > MAX_RECTANGLES) throw new BadAlloc();
                 }
             }
-            previousBand = currentBand;
-            if (output.size() > MAX_RECTANGLES) throw new BadAlloc();
         }
         return output;
     }
