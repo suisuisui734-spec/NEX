@@ -702,8 +702,41 @@ public final class RuntimePackManager {
             }
             try {
                 Os.link(source.getAbsolutePath(), destination.getAbsolutePath());
-            } catch (ErrnoException error) {
-                throw new IOException("Cannot restore rootfs hardlink: " + file.path, error);
+            } catch (ErrnoException linkError) {
+                // Some Android filesystems or storage configurations do not permit
+                // hardlinks. Preserve the guest file contents and mode with a verified
+                // independent copy instead of aborting the entire runtime installation.
+                MessageDigest digest;
+                try {
+                    digest = MessageDigest.getInstance("SHA-256");
+                } catch (NoSuchAlgorithmException unavailable) {
+                    throw new IOException("SHA-256 is unavailable while restoring a rootfs hardlink.",
+                            unavailable);
+                }
+                long copied = 0L;
+                try (InputStream input = new FileInputStream(source);
+                     FileOutputStream output = new FileOutputStream(destination, false)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        checkCancelled(progress);
+                        copied += count;
+                        if (copied > file.size) {
+                            throw new IOException("Hardlink fallback copy exceeded its declared size: "
+                                    + file.path);
+                        }
+                        digest.update(buffer, 0, count);
+                        output.write(buffer, 0, count);
+                    }
+                    output.getFD().sync();
+                }
+                if (copied != file.size ||
+                        !constantTimeEquals(toHex(digest.digest()), file.sha256)) {
+                    destination.delete();
+                    throw new IOException("Hardlink fallback copy failed verification: " + file.path,
+                            linkError);
+                }
+                chmod(destination, file.mode);
             }
         }
 
