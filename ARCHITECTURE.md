@@ -149,7 +149,7 @@ per-game arguments inherit the general argument list. The app rejects malformed
 or duplicate per-game environment names and prevents shortcut settings from
 overriding NEX-managed paths and Wine/loader variables. These overrides affect
 the selected shortcut session only; they do not rewrite another game's record
-or the active container profile. First-run Wine prefix initialization retains
+or the active container profile. A non-empty per-game argument list replaces the general argument list for that shortcut; an empty list inherits it. First-run Wine prefix initialization retains
 its separate four-worker bootstrap setting.
 
 This remains an incremental container implementation, not full Winlator parity.
