@@ -18,7 +18,9 @@ enum class ProotLaunchError : unsigned char {
     GameExecutableNotFound,
     WorkingDirectoryNotFound,
     InvalidEnvironment,
-    ForkFailed
+    ForkFailed,
+    ProotTempDirectoryFailed,
+    RootfsLoaderNotFound
 };
 
 struct ProotLaunchConfig {
@@ -39,6 +41,7 @@ struct ProotLaunchConfig {
 struct ProotLaunchPlan {
     ProotLaunchError error{ProotLaunchError::None};
     std::string proot_path;
+    std::string proot_tmp_directory_path;
     std::vector<std::string> arguments;
     std::vector<ProcessEnvironmentVariable> environment_overrides;
 

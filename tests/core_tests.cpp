@@ -301,6 +301,9 @@ int main() {
     require(proot_plan.environment_overrides[9].name == "BOX64_LOG" &&
             proot_plan.environment_overrides[9].value == "1",
             "PRoot enables Box64 startup diagnostics");
+    require(proot_plan.proot_tmp_directory_path ==
+                (proot_base / "nex-proot-tmp").string(),
+            "PRoot uses app-private storage for host temporary files");
     require(proot_plan.environment_overrides.back().name == "DXVK_ASYNC",
             "PRoot keeps allowed caller environment overrides");
 
@@ -335,6 +338,10 @@ int main() {
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,
             "PRoot protects the Box64 guest library search path");
+    proot_config.environment_overrides = {{"PROOT_TMP_DIR", "/tmp"}};
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidEnvironment,
+            "PRoot temp directory cannot be overridden by caller environment");
     proot_config.environment_overrides = {{"LD_LIBRARY_PATH", "/system/lib64"}};
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,
@@ -347,6 +354,8 @@ int main() {
 
     const auto proot_started = nex::launch_proot(proot_config);
     require(proot_started.success(), "PRoot adapter starts executable without a shell");
+    require(std::filesystem::is_directory(proot_base / "nex-proot-tmp"),
+            "PRoot adapter creates its app-private temporary directory");
     auto proot_process = proot_started.process;
     const auto proot_wait = nex::wait_for_process(proot_process, 2000U);
     require(proot_wait.completed && proot_wait.exit_code == 0,

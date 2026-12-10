@@ -190,7 +190,14 @@ public final class NexDesktopActivity extends Activity {
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
             String rootfsPath = required(EXTRA_ROOTFS);
-            File guestSocketDirectory = new File(rootfsPath, "tmp/.X11-unix");
+            File guestTempDirectory = new File(rootfsPath, "tmp");
+            if (!guestTempDirectory.isDirectory() && !guestTempDirectory.mkdirs()) {
+                throw new IllegalStateException("Tidak bisa membuat /tmp di Linux rootfs.");
+            }
+            android.system.Os.chmod(guestTempDirectory.getAbsolutePath(), 01777);
+            appendSessionLog("[NEX] Guest /tmp prepared with mode 01777.");
+
+            File guestSocketDirectory = new File(guestTempDirectory, ".X11-unix");
             if (!guestSocketDirectory.isDirectory() && !guestSocketDirectory.mkdirs()) {
                 throw new IllegalStateException("Tidak bisa menyiapkan direktori X11 dalam rootfs.");
             }

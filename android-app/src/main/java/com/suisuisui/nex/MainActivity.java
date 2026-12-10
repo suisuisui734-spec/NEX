@@ -1023,6 +1023,8 @@ public final class MainActivity extends Activity {
             case 8: return "folder kerja game tidak ditemukan";
             case 9: return "environment peluncuran tidak valid";
             case 10: return "proses PRoot gagal dibuat";
+            case 11: return "direktori sementara PRoot tidak dapat dibuat/ditulis";
+            case 12: return "loader ARM64 glibc di dalam rootfs tidak ditemukan";
             default: return "kesalahan peluncuran tidak dikenal";
         }
     }

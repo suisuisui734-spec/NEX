@@ -124,8 +124,9 @@ bool reserved_environment_name(const std::string& name) {
     return name.rfind("LD_", 0U) == 0U ||
            name == "WINEPREFIX" || name == "WINEARCH" ||
            name == "WINEDEBUG" || name == "HOME" || name == "TMPDIR" ||
-           name == "BOX64_NOBANNER" || name == "BOX64_LD_LIBRARY_PATH" ||
-           name == "BOX64_PATH" || name == "DISPLAY";
+           name == "PROOT_TMP_DIR" || name == "BOX64_NOBANNER" ||
+           name == "BOX64_LD_LIBRARY_PATH" || name == "BOX64_PATH" ||
+           name == "DISPLAY";
 }
 
 std::vector<std::string> merged_environment(
@@ -185,6 +186,10 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         return plan;
     }
     if (!is_directory(config.rootfs_path)) {
+        plan.error = ProotLaunchError::RootfsNotFound;
+        return plan;
+    }
+    if (!is_directory(config.rootfs_path + "/tmp")) {
         plan.error = ProotLaunchError::RootfsNotFound;
         return plan;
     }
@@ -248,6 +253,13 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
     }
     if (!executable_guest_file(rootfs, config.box64_guest_path)) {
         plan.error = ProotLaunchError::Box64NotFound;
+        return plan;
+    }
+    // Box64 is an AArch64 glibc ELF. execve reports ENOENT when its PT_INTERP
+    // loader is absent, even if the Box64 binary itself exists.
+    const std::string arm64_loader = rootfs + "/lib/ld-linux-aarch64.so.1";
+    if (!is_regular_file(arm64_loader) || access(arm64_loader.c_str(), X_OK) != 0) {
+        plan.error = ProotLaunchError::RootfsLoaderNotFound;
         return plan;
     }
     if (!executable_guest_file(rootfs, config.wine_guest_path)) {
@@ -317,6 +329,15 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         {"PATH", "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin"},
         {"BOX64_LOG", "1"}
     };
+    if (!config.log_file_path.empty()) {
+        const auto separator = config.log_file_path.find_last_of('/');
+        const std::string parent = separator == 0U
+            ? std::string("/") : config.log_file_path.substr(0U, separator);
+        plan.proot_tmp_directory_path =
+            (parent == "/" ? parent : parent + "/") + "nex-proot-tmp";
+        plan.environment_overrides.emplace_back(
+            ProcessEnvironmentVariable{"PROOT_TMP_DIR", plan.proot_tmp_directory_path});
+    }
     if (!x_server_directory.empty()) {
         plan.environment_overrides.emplace_back(
             ProcessEnvironmentVariable{"DISPLAY", ":0"});
@@ -350,6 +371,24 @@ ProotLaunchResult launch_proot(const ProotLaunchConfig& config) {
     envp.reserve(environment.size() + 1U);
     for (auto& entry : environment) envp.push_back(entry.data());
     envp.push_back(nullptr);
+
+    // PRoot runs on Android/Bionic, where /tmp may not exist. Give PRoot an
+    // app-private scratch directory for its glue rootfs and F2FS workaround.
+    if (!plan.proot_tmp_directory_path.empty()) {
+        if (mkdir(plan.proot_tmp_directory_path.c_str(), S_IRWXU) != 0 &&
+            errno != EEXIST) {
+            result.error = ProotLaunchError::ProotTempDirectoryFailed;
+            result.system_error = errno;
+            return result;
+        }
+        if (chmod(plan.proot_tmp_directory_path.c_str(), S_IRWXU) != 0 ||
+            !is_directory(plan.proot_tmp_directory_path) ||
+            access(plan.proot_tmp_directory_path.c_str(), W_OK | X_OK) != 0) {
+            result.error = ProotLaunchError::ProotTempDirectoryFailed;
+            result.system_error = errno == 0 ? EACCES : errno;
+            return result;
+        }
+    }
 
     // Open the log before fork: the child then performs only async-signal-safe
     // descriptor operations before execve, which is important in the Android VM.
