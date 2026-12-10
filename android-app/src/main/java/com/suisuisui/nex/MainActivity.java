@@ -359,7 +359,6 @@ public final class MainActivity extends Activity {
 
         restoreUserSettings();
         updateLaunchControls();
-        initializeNex();        updateLaunchControls();
         initializeNex();
     }
 
