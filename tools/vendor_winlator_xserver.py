@@ -242,8 +242,8 @@ public final class UnixSocketConfig {
         fail("GLadio stb_dxt.h header is missing.")
     stb_text = stb_dxt.read_text(encoding="utf-8")
     if "#include <string.h>" not in stb_text:
-        stb_dxt.write_text("#include <string.h>\\n" + stb_text,
-                           encoding="utf-8", newline="\\n")
+        stb_dxt.write_text("#include <string.h>\n" + stb_text,
+                           encoding="utf-8", newline="\n")
 
     for name in GLADIO_SOURCES:
         if not (gladio_dst / "src" / name).is_file():
