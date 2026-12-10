@@ -526,6 +526,10 @@ public final class MainActivity extends Activity {
     }
 
     private void showAddDriveMappingDialog() {
+        if (containerManager.getActive().driveMappings.size() >= 16) {
+            setExecutionStatus("Container ini sudah mencapai batas 16 drive mapping.");
+            return;
+        }
         EditText letterInput = new EditText(this);
         letterInput.setSingleLine(true);
         letterInput.setHint("D");
@@ -1036,7 +1040,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            if (requestCode == REQUEST_DRIVE_FOLDER) pendingDriveLetter = "";
+            return;
+        }
 
         Uri selected = data.getData();
         if (requestCode == REQUEST_RUNTIME_PACK) {
