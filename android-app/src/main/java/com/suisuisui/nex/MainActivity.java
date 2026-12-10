@@ -10,6 +10,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 import android.os.Environment;
@@ -66,6 +68,8 @@ public final class MainActivity extends Activity {
 
     private long runtimeHandle = 0L;
     private long processHandle = 0L;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable processPollRunnable = () -> checkProcess();
     private final ExecutorService runtimePackExecutor = Executors.newSingleThreadExecutor();
 
     // These paths are populated by the verified installer and are not user-editable.
@@ -85,6 +89,7 @@ public final class MainActivity extends Activity {
     private String selectedRuntimePackName = "";
     private TextView runtimeInstalledView;
     private TextView gameLibraryStatus;
+    private TextView launchStatusView;
     private Button addGameButton;
     private LinearLayout gameListContainer;
     private final ArrayList<GameEntry> gameEntries = new ArrayList<>();
@@ -284,6 +289,12 @@ public final class MainActivity extends Activity {
         addGap(libraryCard, 10);
         gameListContainer = verticalLayout();
         libraryCard.addView(gameListContainer);
+        launchStatusView = text("Status: siap menjalankan game.", 12, COLOR_MUTED, false);
+        LinearLayout.LayoutParams launchStatusParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        launchStatusParams.topMargin = dp(4);
+        launchStatusParams.bottomMargin = dp(10);
+        libraryCard.addView(launchStatusView, launchStatusParams);
         addGameButton = addFullButton(libraryCard, "+ Tambahkan Game", false);
         addGameButton.setOnClickListener(view -> chooseGameFolder());
         restoreGameLibrary();
@@ -658,19 +669,19 @@ public final class MainActivity extends Activity {
 
     private void launchLibraryGame(GameEntry game) {
         if (!isRuntimeInstalled()) {
-            gameLibraryStatus.setText("Pasang Runtime Pack terlebih dahulu.");
+            setExecutionStatus("Runtime Pack belum siap. Pasang Runtime Pack terlebih dahulu.");
             return;
         }
         String prefix = createGamePrefixPath(game.name + "-" +
                 Integer.toHexString(game.executable.hashCode()));
         if (prefix.isEmpty()) {
-            gameLibraryStatus.setText("Tidak bisa membuat Wine prefix untuk game ini.");
+            setExecutionStatus("Tidak bisa membuat Wine prefix untuk game ini.");
             return;
         }
         prefixPath.setText(prefix);
         gamePath.setText(game.executable);
         workingDirectory.setText(game.root);
-        statusView.setText("Wine menyiapkan prefix pada peluncuran pertama.");
+        setExecutionStatus("Wine menyiapkan prefix pada peluncuran pertama.");
         launchGame();
     }
 
@@ -886,25 +897,30 @@ public final class MainActivity extends Activity {
         };
     }
 
+    private void setExecutionStatus(String message) {
+        if (statusView != null) statusView.setText(message);
+        if (launchStatusView != null) launchStatusView.setText(message);
+    }
+
     private void launchGame() {
         if (runtimePackInProgress || processHandle != 0L) {
-            statusView.setText("Selesaikan proses yang sedang berjalan terlebih dahulu.");
+            setExecutionStatus("Selesaikan proses yang sedang berjalan terlebih dahulu.");
             return;
         }
         String prefix = prefixPath.getText().toString().trim();
         String executable = gamePath.getText().toString().trim();
         String workdir = workingDirectory.getText().toString().trim();
         if (prefix.isEmpty() || executable.isEmpty() || workdir.isEmpty()) {
-            statusView.setText("Pilih game dan Wine prefix yang valid.");
+            setExecutionStatus("Pilih game dan Wine prefix yang valid.");
             return;
         }
         File prefixDirectory = new File(prefix);
         if (!prefixDirectory.exists() && !prefixDirectory.mkdirs()) {
-            statusView.setText("Tidak bisa membuat folder Wine prefix.");
+            setExecutionStatus("Tidak bisa membuat folder Wine prefix.");
             return;
         }
         if (!prefixDirectory.isDirectory()) {
-            statusView.setText("Lokasi Wine prefix bukan folder.");
+            setExecutionStatus("Lokasi Wine prefix bukan folder.");
             return;
         }
         String[][] environment = parseEnvironment();
@@ -917,11 +933,11 @@ public final class MainActivity extends Activity {
                 rootfsPath.getText().toString().trim(),
                 winePath.getText().toString().trim());
         if (box64Guest == null || wineGuest == null) {
-            statusView.setText("Runtime PRoot/Box64/Wine belum siap.");
+            setExecutionStatus("Runtime PRoot/Box64/Wine belum siap.");
             return;
         }
 
-        statusView.setText("Menjalankan PRoot → Box64 → Wine...");
+        setExecutionStatus("Memulai PRoot → Box64 → Wine...");
         NexBridge.ProotLaunchResult launched = NexBridge.launchProot(
                 prootPath.getText().toString().trim(),
                 rootfsPath.getText().toString().trim(),
@@ -929,13 +945,31 @@ public final class MainActivity extends Activity {
                 parseLines(gameArguments), environment[0], environment[1],
                 prefixArchitecture.getSelectedItemPosition());
         if (!launched.success()) {
-            statusView.setText("Peluncuran gagal. Error: " + launched.launchError +
-                    ", errno: " + launched.systemError);
+            setExecutionStatus("Peluncuran gagal — " + launchErrorName(launched.launchError) +
+                    " (kode " + launched.launchError + ", errno " + launched.systemError + ").");
             return;
         }
         processHandle = launched.handle;
-        statusView.setText("Proses PRoot dimulai. Periksa status setelah startup.");
+        setExecutionStatus("PRoot aktif. Memeriksa proses Wine/game...");
+        mainHandler.removeCallbacks(processPollRunnable);
+        mainHandler.postDelayed(processPollRunnable, 1200L);
         updateLaunchControls();
+    }
+
+    private String launchErrorName(int code) {
+        switch (code) {
+            case 1: return "jalur file tidak valid";
+            case 2: return "PRoot tidak dapat dieksekusi";
+            case 3: return "rootfs tidak ditemukan";
+            case 4: return "Box64 tidak ditemukan";
+            case 5: return "Wine tidak ditemukan";
+            case 6: return "Wine prefix tidak ditemukan";
+            case 7: return "file EXE tidak ditemukan";
+            case 8: return "folder kerja game tidak ditemukan";
+            case 9: return "environment peluncuran tidak valid";
+            case 10: return "proses PRoot gagal dibuat";
+            default: return "kesalahan peluncuran tidak dikenal";
+        }
     }
 
     private String guestPathFromRootfs(String rootfs, String hostFile) {
@@ -965,43 +999,51 @@ public final class MainActivity extends Activity {
 
     private void checkProcess() {
         if (processHandle == 0L) {
-            statusView.setText("Tidak ada proses NEX aktif.");
+            mainHandler.removeCallbacks(processPollRunnable);
+            setExecutionStatus("Tidak ada proses game yang berjalan.");
             return;
         }
 
         NexBridge.ProcessStatus result = NexBridge.pollProcess(processHandle);
         if (result.running()) {
-            statusView.setText("Proses game masih berjalan.");
+            setExecutionStatus("PRoot aktif. Proses Wine/game masih berjalan.");
+            mainHandler.removeCallbacks(processPollRunnable);
+            mainHandler.postDelayed(processPollRunnable, 1500L);
         } else if (result.completed()) {
-            statusView.setText("Proses selesai. Exit code: " + result.exitCode +
-                    " • Signal: " + result.terminationSignal);
+            mainHandler.removeCallbacks(processPollRunnable);
+            setExecutionStatus("Proses berhenti. Exit code: " + result.exitCode +
+                    " • Signal: " + result.terminationSignal +
+                    ". Periksa kompatibilitas game bila tidak muncul.");
             releaseProcessHandle();
             updateLaunchControls();
         } else {
-            statusView.setText("Pemeriksaan proses gagal. errno: " + result.systemError);
+            setExecutionStatus("Pemeriksaan proses gagal. errno: " + result.systemError);
+            mainHandler.removeCallbacks(processPollRunnable);
         }
     }
 
     private void stopProcess() {
         if (processHandle == 0L) {
-            statusView.setText("Tidak ada proses NEX aktif.");
+            setExecutionStatus("Tidak ada proses game yang berjalan.");
             return;
         }
 
+        mainHandler.removeCallbacks(processPollRunnable);
         boolean requested = NexBridge.terminateProcess(processHandle);
         NexBridge.ProcessStatus result = NexBridge.waitForProcess(processHandle, 1000L);
         if (result.completed()) {
-            statusView.setText("Proses dihentikan. Exit code: " + result.exitCode +
+            setExecutionStatus("Proses dihentikan. Exit code: " + result.exitCode +
                     " • Signal: " + result.terminationSignal);
             releaseProcessHandle();
             updateLaunchControls();
         } else {
-            statusView.setText("Permintaan berhenti: " + requested +
-                    ". Periksa status kembali.");
+            setExecutionStatus("Permintaan berhenti: " + requested +
+                    ". Status akan diperiksa kembali.");
         }
     }
 
     private void releaseProcessHandle() {
+        mainHandler.removeCallbacks(processPollRunnable);
         if (processHandle != 0L) {
             NexBridge.destroyProcess(processHandle);
             processHandle = 0L;
@@ -1011,6 +1053,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(processPollRunnable);
         runtimePackCancelRequested = true;
         releaseProcessHandle();
         runtimePackExecutor.shutdownNow();

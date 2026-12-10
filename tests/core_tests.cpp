@@ -229,6 +229,15 @@ int main() {
     require(proot_plan.environment_overrides[0].name == "WINEPREFIX" &&
             proot_plan.environment_overrides[0].value == "/mnt/nex-prefix",
             "PRoot maps the host Wine prefix into the guest environment");
+    require(proot_plan.environment_overrides[6].name == "BOX64_LD_LIBRARY_PATH" &&
+            proot_plan.environment_overrides[6].value ==
+                "/usr/lib/box64-x86_64-linux-gnu:/lib/x86_64-linux-gnu:"
+                "/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib",
+            "PRoot configures Box64 x86_64 guest lookup like the CI Wine smoke test");
+    require(proot_plan.environment_overrides[7].name == "BOX64_PATH" &&
+            proot_plan.environment_overrides[7].value ==
+                "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin",
+            "PRoot configures Box64 guest executable lookup");
     require(proot_plan.environment_overrides.back().name == "DXVK_ASYNC",
             "PRoot keeps allowed caller environment overrides");
 
@@ -252,6 +261,12 @@ int main() {
                 nex::ProotLaunchError::InvalidPath,
             "PRoot rejects guest path traversal");
     proot_config.box64_guest_path = "/usr/local/bin/box64";
+    proot_config.environment_overrides = {
+        {"BOX64_LD_LIBRARY_PATH", "/outside"}
+    };
+    require(nex::build_proot_launch_plan(proot_config).error ==
+                nex::ProotLaunchError::InvalidEnvironment,
+            "PRoot protects the Box64 guest library search path");
     proot_config.environment_overrides = {{"WINEPREFIX", "/outside"}};
     require(nex::build_proot_launch_plan(proot_config).error ==
                 nex::ProotLaunchError::InvalidEnvironment,

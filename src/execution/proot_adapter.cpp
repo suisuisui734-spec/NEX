@@ -98,7 +98,9 @@ bool valid_environment_name(const std::string& name) {
 
 bool reserved_environment_name(const std::string& name) {
     return name == "WINEPREFIX" || name == "WINEARCH" ||
-           name == "HOME" || name == "TMPDIR";
+           name == "WINEDEBUG" || name == "HOME" || name == "TMPDIR" ||
+           name == "BOX64_NOBANNER" || name == "BOX64_LD_LIBRARY_PATH" ||
+           name == "BOX64_PATH";
 }
 
 std::vector<std::string> merged_environment(
@@ -253,15 +255,13 @@ ProotLaunchPlan build_proot_launch_plan(const ProotLaunchConfig& config) {
         {"WINEDEBUG", "-all"},
         {"HOME", "/root"},
         {"TMPDIR", "/tmp"},
-        {"BOX64_NOBANNER", "1"}
+        {"BOX64_NOBANNER", "1"},
+        {"BOX64_LD_LIBRARY_PATH",
+            "/usr/lib/box64-x86_64-linux-gnu:/lib/x86_64-linux-gnu:"
+            "/usr/lib/x86_64-linux-gnu:/opt/wine/lib/wine/x86_64-unix:/opt/wine/lib"},
+        {"BOX64_PATH", "/opt/wine/bin:/usr/local/bin:/usr/bin:/bin"}
     };
     for (const auto& variable : config.environment_overrides) {
-        if (variable.name == "WINEDEBUG" || variable.name == "BOX64_NOBANNER") {
-            plan.error = ProotLaunchError::InvalidEnvironment;
-            plan.arguments.clear();
-            plan.environment_overrides.clear();
-            return plan;
-        }
         plan.environment_overrides.emplace_back(variable);
     }
     return plan;
