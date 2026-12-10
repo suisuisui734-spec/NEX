@@ -183,19 +183,19 @@ def main() -> None:
 
     server = dst / "xserver/XServer.java"
     text = server.read_text(encoding="utf-8")
-    import_anchor = "import com.winlator.xserver.extensions.XInputExtension;\\n"
+    import_anchor = "import com.winlator.xserver.extensions.XInputExtension;\n"
     if import_anchor not in text:
         fail("XServer XInputExtension import anchor not found.")
     if "import com.winlator.xserver.extensions.ShapeExtension;" not in text:
         text = text.replace(import_anchor, import_anchor +
-                            "import com.winlator.xserver.extensions.ShapeExtension;\\n")
-    extension_anchor = "            new XInputExtension(this, opcode--)\\n"
+                            "import com.winlator.xserver.extensions.ShapeExtension;\n")
+    extension_anchor = "            new XInputExtension(this, opcode--)\n"
     if extension_anchor not in text:
         fail("XServer extension registration anchor not found.")
     if "new ShapeExtension(this, opcode--)" not in text:
         text = text.replace(extension_anchor,
-                            "            new XInputExtension(this, opcode--),\\n"
-                            "            new ShapeExtension(this, opcode--)\\n")
+                            "            new XInputExtension(this, opcode--),\n"
+                            "            new ShapeExtension(this, opcode--)\n")
     write(server, text)
 
     window_source = dst / "xserver/Window.java"
@@ -250,7 +250,7 @@ final class RenderableWindow {
 
     text = text.replace(
         "    private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();",
-        "    private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();\\n"
+        "    private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();\n"
         "    private volatile int renderableWindowCount;"
     )
     render_loop = """                if (!window.content.isOffscreenStorage()) {
@@ -263,7 +263,7 @@ final class RenderableWindow {
                     renderWindowWithShape(window);
                 }""")
 
-    method_anchor = "    private void renderWindows() {\\n"
+    method_anchor = "    private void renderWindows() {\n"
     if method_anchor not in text:
         fail("GLRenderer renderWindows method anchor not found.")
     shape_method = """    private void renderWindowWithShape(RenderableWindow window) {
@@ -333,12 +333,12 @@ final class RenderableWindow {
                     "xServer.windowManager.rootWindow.getX(), xServer.windowManager.rootWindow.getY());")
     if scene_anchor not in text:
         fail("GLRenderer updateScene traversal anchor not found.")
-    text = text.replace(scene_anchor, scene_anchor + "\\n            renderableWindowCount = renderableWindows.size();")
-    getter_anchor = "    public void setCursorVisible(boolean cursorVisible) {\\n"
+    text = text.replace(scene_anchor, scene_anchor + "\n            renderableWindowCount = renderableWindows.size();")
+    getter_anchor = "    public void setCursorVisible(boolean cursorVisible) {\n"
     if getter_anchor not in text:
         fail("GLRenderer cursor API anchor not found.")
     text = text.replace(getter_anchor,
-                        "    public int getRenderableWindowCount() { return renderableWindowCount; }\\n\\n" +
+                        "    public int getRenderableWindowCount() { return renderableWindowCount; }\n\n" +
                         getter_anchor)
     write(renderer, text)
 
