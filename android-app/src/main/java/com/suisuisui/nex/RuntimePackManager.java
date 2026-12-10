@@ -15,6 +15,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -51,6 +52,24 @@ public final class RuntimePackManager {
     private static final Pattern VERSION = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$");
 
     private RuntimePackManager() {}
+
+    public interface InstallProgressListener {
+        void onProgress(String stage, long completedBytes, long totalBytes);
+        boolean isCancelled();
+    }
+
+    private static void checkCancelled(InstallProgressListener listener)
+            throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted() ||
+                (listener != null && listener.isCancelled())) {
+            throw new InterruptedIOException("Runtime pack installation cancelled.");
+        }
+    }
+
+    private static void reportProgress(InstallProgressListener listener, String stage,
+                                       long completedBytes, long totalBytes) {
+        if (listener != null) listener.onProgress(stage, completedBytes, totalBytes);
+    }
 
     public static final class InstalledPack {
         public final String packId;
@@ -129,6 +148,14 @@ public final class RuntimePackManager {
     public static InstalledPack install(Context context, Uri archiveUri,
                                          String trustedArchiveSha256)
             throws IOException, JSONException {
+        return install(context, archiveUri, trustedArchiveSha256, null);
+    }
+
+    public static InstalledPack install(Context context, Uri archiveUri,
+                                         String trustedArchiveSha256,
+                                         InstallProgressListener progress)
+            throws IOException, JSONException {
+        checkCancelled(progress);
         if (context == null || archiveUri == null) {
             throw new IllegalArgumentException("Runtime pack source is missing.");
         }
@@ -142,7 +169,7 @@ public final class RuntimePackManager {
                 context.getCacheDir());
         File staging = null;
         try {
-            String actualArchiveHash = copyUriAndHash(context, archiveUri, cachedArchive);
+            String actualArchiveHash = copyUriAndHash(context, archiveUri, cachedArchive, progress);
             if (!constantTimeEquals(actualArchiveHash,
                     trustedArchiveSha256.trim().toLowerCase(Locale.ROOT))) {
                 throw new SecurityException(
@@ -178,7 +205,9 @@ public final class RuntimePackManager {
                 if (!staging.delete() || !staging.mkdir()) {
                     throw new IOException("Cannot create runtime installation staging directory.");
                 }
-                extractAndVerify(zip, entries, pack, staging);
+                checkCancelled(progress);
+                extractAndVerify(zip, entries, pack, staging, progress);
+                checkCancelled(progress);
 
                 Component proot = pack.components.get("proot");
                 Component box64 = pack.components.get("box64");
@@ -196,6 +225,7 @@ public final class RuntimePackManager {
                 requireElfMachine(wineFile, 62,
                         "Wine entrypoint must be an x86_64 guest ELF for Box64.");
 
+                checkCancelled(progress);
                 if (!staging.renameTo(target)) {
                     throw new IOException("Atomic runtime pack installation could not be completed.");
                 }
@@ -216,8 +246,10 @@ public final class RuntimePackManager {
         }
     }
 
-    private static String copyUriAndHash(Context context, Uri uri, File destination)
+    private static String copyUriAndHash(Context context, Uri uri, File destination,
+                                         InstallProgressListener progress)
             throws IOException, NoSuchAlgorithmException {
+        reportProgress(progress, "Copying archive and calculating SHA-256", 0L, -1L);
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         long total = 0L;
         try (InputStream input = context.getContentResolver().openInputStream(uri);
@@ -226,15 +258,19 @@ public final class RuntimePackManager {
             byte[] buffer = new byte[64 * 1024];
             int count;
             while ((count = input.read(buffer)) != -1) {
+                checkCancelled(progress);
                 total += count;
                 if (total > MAX_ARCHIVE_BYTES) {
                     throw new IOException("Runtime pack archive exceeds the 2 GiB safety limit.");
                 }
                 digest.update(buffer, 0, count);
                 output.write(buffer, 0, count);
+                reportProgress(progress, "Copying archive and calculating SHA-256", total, -1L);
             }
             output.getFD().sync();
         }
+        checkCancelled(progress);
+        reportProgress(progress, "Archive SHA-256 calculated", total, total);
         return toHex(digest.digest());
     }
 
@@ -522,8 +558,13 @@ public final class RuntimePackManager {
     }
 
     private static void extractAndVerify(ZipFile zip, Map<String, ZipEntry> entries,
-                                         Pack pack, File staging)
+                                         Pack pack, File staging,
+                                         InstallProgressListener progress)
             throws IOException, NoSuchAlgorithmException {
+        long totalBytes = 0L;
+        for (PackFile file : pack.files) totalBytes += file.size;
+        long completedBytes = 0L;
+        long lastReportedBytes = 0L;
         List<PackFile> hardlinks = new ArrayList<>();
         List<PackFile> directories = new ArrayList<>();
 
@@ -532,7 +573,9 @@ public final class RuntimePackManager {
             throw new IOException("Cannot create Linux rootfs destination.");
         }
 
+        reportProgress(progress, "Extracting and verifying runtime files", 0L, totalBytes);
         for (PackFile file : pack.files) {
+            checkCancelled(progress);
             File destination = safeDestination(staging, file.path);
             ensureSafeParent(staging, destination);
             String archiveName = "directory".equals(file.type) ? file.path + "/" : file.path;
@@ -551,6 +594,8 @@ public final class RuntimePackManager {
                 }
                 verifyPayload(zip, entry, file);
                 directories.add(file);
+                reportProgress(progress, "Extracting and verifying runtime files",
+                        completedBytes, totalBytes);
                 continue;
             }
 
@@ -577,6 +622,9 @@ public final class RuntimePackManager {
                 } else {
                     hardlinks.add(file);
                 }
+                completedBytes += file.size;
+                reportProgress(progress, "Extracting and verifying runtime files",
+                        completedBytes, totalBytes);
                 continue;
             }
 
@@ -593,12 +641,19 @@ public final class RuntimePackManager {
                 byte[] buffer = new byte[64 * 1024];
                 int count;
                 while ((count = input.read(buffer)) != -1) {
+                    checkCancelled(progress);
                     copied += count;
                     if (copied > file.size) {
                         throw new IOException("Runtime object expanded beyond its declared size.");
                     }
                     digest.update(buffer, 0, count);
                     output.write(buffer, 0, count);
+                    completedBytes += count;
+                    if (completedBytes - lastReportedBytes >= 4L * 1024L * 1024L) {
+                        reportProgress(progress, "Extracting and verifying runtime files",
+                                completedBytes, totalBytes);
+                        lastReportedBytes = completedBytes;
+                    }
                 }
                 output.getFD().sync();
             }
@@ -607,9 +662,12 @@ public final class RuntimePackManager {
                 throw new IOException("Runtime object checksum verification failed: " + file.path);
             }
             chmod(destination, file.mode);
+            reportProgress(progress, "Extracting and verifying runtime files",
+                    completedBytes, totalBytes);
         }
 
         for (PackFile file : hardlinks) {
+            checkCancelled(progress);
             File destination = safeDestination(staging, file.path);
             File source = safeDestination(staging, file.linkTarget);
             ensureSafeParent(staging, destination);
@@ -629,8 +687,11 @@ public final class RuntimePackManager {
         directories.sort((left, right) ->
                 Integer.compare(right.path.split("/").length, left.path.split("/").length));
         for (PackFile file : directories) {
+            checkCancelled(progress);
             chmod(safeDestination(staging, file.path), file.mode);
         }
+        reportProgress(progress, "Runtime files verified and permissions restored",
+                totalBytes, totalBytes);
     }
 
     private static File safeDestination(File staging, String relativePath) throws IOException {
