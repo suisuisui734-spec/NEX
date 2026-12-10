@@ -11,7 +11,7 @@ The repository contains:
 - Host-side Box64 -> Wine process adapter and Android PRoot -> Box64 -> Wine process adapter, both using argv/execve without shell interpolation.
 - Wine/Proton-Wine-binary launch planning and existing-prefix validation for the host adapter.
 - Android JNI facade and ARM64 debug APK.
-- .nexpak v2 builder/verifier and Android private-storage importer, preserving regular files, directories, symlinks, hardlinks and POSIX permission bits with SHA-256 verification.
+- .nexpak v2 builder/verifier and Android private-storage importer, preserving regular files, directories, symlinks, hardlinks and POSIX permission bits with SHA-256 verification, visible install progress and cooperative cancellation.
 - Pinned-source Android/Bionic PRoot ARM64 cross-build, guarded Android-source compatibility patch, ELF/interpreter/linkage checks and a downloadable PRoot component artifact.
 - GitHub Actions for host tests, Android ARM64 compilation, APK packaging, Runtime Pack contract tests and PRoot source builds.
 
@@ -34,8 +34,16 @@ The Android app's Runtime Pack importer expects PRoot as the native executable, 
 - Target ABI: arm64-v8a
 - Debug APK workflow: NEX Android APK
 
-The app imports a package from a user-selected document and installs it into app-private storage only after verifying the independently supplied archive SHA-256, manifest, file hashes, target metadata and entrypoint ELF machine types. Import success does not prove that every Linux shared library, syscall, PRoot bind mount, graphics path or game is compatible.
+The app imports a package from a user-selected document and installs it into app-private storage only after verifying the independently supplied archive SHA-256, manifest, file hashes, target metadata and entrypoint ELF machine types. The installer reports archive-copy and extraction progress, supports cancellation between I/O chunks, and removes incomplete staging data on failure. Import success does not prove that every Linux shared library, syscall, PRoot bind mount, graphics path or game is compatible.
 
+## Runtime Pack 0.13.2 CI milestone
+
+The current main branch assembles the existing PRoot, Debian Bookworm ARM64/glibc rootfs, Box64 and Wine 11 artifacts into a verified .nexpak without rebuilding those components. The assembly workflow passed its in-rootfs Box64/Wine version smoke test and uploaded the runtime pack artifact.
+
+- Runtime Pack assembly: https://github.com/suisuisui734-spec/NEX/actions/runs/48440610837
+- The Android installer UI now displays copy/extraction progress and offers cancellation. Its Android APK is rebuilt by the Android workflow after these changes.
+
+The remaining gate is a real install and launch test on Android hardware. No game compatibility, Mali rendering, FPS or thermal result is claimed yet.
 ## Build
 
 Requirements: JDK 17, Android SDK, NDK 26.3.11579264, CMake 3.22.1 and Gradle 8.9.
@@ -64,11 +72,10 @@ The downloadable artifact is a rootfs overlay with the Box64 executable, upstrea
 NEX pins Wine 11.0 stable and builds the x86_64 Linux guest with `--enable-archs=i386,x86_64` on Debian Bookworm amd64. The `NEX Runtime Integration` workflow checks all build scripts before compilation, verifies the PRoot/Box64/Wine artifact checksums, composes the Bookworm ARM64/glibc rootfs, and assembles Runtime Pack v2 on an ARM64 runner. The integration job also attempts a real `box64 /opt/wine/bin/wine --version` smoke test inside the composed rootfs before publishing the `.nexpak` artifact.
 
 Wine entrypoint: `rootfs/opt/wine/bin/wine`. A CI-verified `.nexpak` is a runtime candidate, not proof of a successful game launch. Physical Android execution, the Mali graphics bridge, DXVK/VKD3D, display/input/audio integration and performance benchmarks remain separate validation work. See `docs/WINE_RUNTIME.md`.
-## Not yet implemented
+## Remaining implementation and validation work
 
-- A complete production Linux/glibc rootfs with Box64 and Wine integrated and verified together.
+- Physical Android validation of the assembled PRoot + glibc rootfs + Box64 + Wine Runtime Pack. CI verifies assembly and runs the Wine version smoke test, but this is not a substitute for a device test.
 - Linux rootfs owner/group IDs, device nodes, FIFOs and sockets; special filesystem objects are rejected instead of silently flattened.
-- A complete, reproducible PRoot + glibc rootfs + Box64 + Wine runtime pack.
 - Signed runtime catalog and runtime download/update manager.
 - Wine prefix creation/repair and full Proton/Steam environment.
 - DXVK/VKD3D activation, graphics surface/swapchain path and Mali-specific game validation.
