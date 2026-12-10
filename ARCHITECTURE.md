@@ -110,13 +110,34 @@ Box64 presets and display dimensions take effect on the next launched session.
 Graphics driver, DirectX wrapper and audio fields remain conservative defaults
 (`AUTO` / `PULSE`) and are not presented as selectable working controls yet.
 The Android Mali policy remains system-Vulkan-first; NEX must not force Turnip
-on Mali or silently select an unverified translation driver. Drive mappings,
-per-game overrides, profile import/export, and reliable concurrent sessions
-are not implemented in this slice.
+on Mali or silently select an unverified translation driver.
 
-This is the first container-management slice, not full Winlator parity yet.
-The persisted Box64/graphics/DX/audio/resolution/environment fields are profile
-metadata and are not all wired into the execution environment in this commit.
-Drive mappings, per-game shortcut overrides, profile editing/import/export,
-prefix migration and concurrent-session isolation remain follow-up work. The
-current launcher runs one active session at a time.
+## Per-container drive mappings
+
+The Android container editor supports up to 16 additional folder mappings per
+profile, using Windows drive letters `D:` through `Z:` (`C:` remains reserved
+for the Wine system drive). The selected mapping list is stored with its
+container profile and follows the active-container selection. Older profile
+records without a `drives` field load with an empty mapping list.
+
+The folder picker persists read permission and currently accepts folders that
+can be resolved to a real path under Android's primary shared storage. Removable
+USB volumes, cloud/document providers and paths without a direct host filesystem
+path are explicitly unsupported. Before launch, the app checks that each folder
+is still readable/searchable. PRoot independently revalidates the canonical
+host directory, drive letter, uniqueness and mapping count, then bind-mounts it
+at `/mnt/nex-drive-d` (or the matching lowercase letter) without invoking a
+shell. After Wine prefix initialization, NEX creates the corresponding
+`dosdevices/d:` symlink to that guest mount. Only symlinks that NEX recognizes
+as its own are removed when a mapping is deleted; other Wine drive links are
+preserved. Explorer and game processes receive the same per-container mounts.
+
+Per-game shortcut overrides, profile import/export, and reliable concurrent
+sessions remain follow-up work.
+
+This is an incremental container-management implementation, not full Winlator
+parity yet. Box64 presets, display dimensions and drive mappings are wired into
+the active session. Graphics/DX/audio preferences remain conservative metadata;
+per-game shortcut overrides, profile import/export, prefix migration and
+concurrent-session isolation remain follow-up work. The current launcher runs
+one active session at a time.
