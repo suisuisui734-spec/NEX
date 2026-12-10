@@ -3,9 +3,14 @@ package com.suisuisui.nex;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.Gravity;
+import android.provider.OpenableColumns;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -16,192 +21,340 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.io.InterruptedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final int REQUEST_RUNTIME_PACK = 4102;
+    private static final int REQUEST_RUNTIME_CHECKSUM = 4103;
     private static final String PREFS_RUNTIME = "nex_runtime_pack";
+
+    private static final int COLOR_BACKGROUND = Color.rgb(10, 15, 21);
+    private static final int COLOR_CARD = Color.rgb(20, 28, 38);
+    private static final int COLOR_CARD_ALT = Color.rgb(25, 35, 46);
+    private static final int COLOR_TEXT = Color.rgb(239, 244, 249);
+    private static final int COLOR_MUTED = Color.rgb(153, 167, 181);
+    private static final int COLOR_ACCENT = Color.rgb(40, 190, 160);
+    private static final int COLOR_BORDER = Color.rgb(43, 57, 70);
 
     private long runtimeHandle = 0L;
     private long processHandle = 0L;
     private final ExecutorService runtimePackExecutor = Executors.newSingleThreadExecutor();
 
+    // These paths are populated by the verified installer and are not user-editable.
     private EditText prootPath;
     private EditText rootfsPath;
     private EditText box64Path;
     private EditText winePath;
+
     private EditText prefixPath;
     private EditText gamePath;
     private EditText workingDirectory;
     private EditText gameArguments;
     private EditText environmentOverrides;
-    private EditText packSha256;
     private Spinner prefixArchitecture;
-    private TextView statusView;
+
+    private Uri selectedRuntimePackUri;
+    private String selectedRuntimePackName = "";
+    private String selectedRuntimeDigest = "";
+
+    private TextView runtimeInstalledView;
+    private TextView packFileView;
+    private TextView checksumFileView;
     private TextView packStatusView;
-    private Button runtimePackButton;
+    private TextView statusView;
+
+    private Button choosePackButton;
+    private Button chooseChecksumButton;
+    private Button installRuntimeButton;
     private Button cancelPackButton;
     private ProgressBar packProgressBar;
-    private volatile boolean runtimePackInProgress = false;
-    private volatile boolean runtimePackCancelRequested = false;
-
+    private LinearLayout advancedContainer;
+    private Button advancedToggle;
     private Button launchButton;
     private Button pollButton;
     private Button stopButton;
 
+    private volatile boolean runtimePackInProgress = false;
+    private volatile boolean runtimePackCancelRequested = false;
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable roundedBackground(int color, int strokeColor, int radiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) drawable.setStroke(dp(1), strokeColor);
+        return drawable;
+    }
+
+    private TextView text(String value, float sizeSp, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(sizeSp);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return view;
+    }
+
+    private LinearLayout verticalLayout() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout layout = verticalLayout();
+        layout.setPadding(dp(16), dp(16), dp(16), dp(16));
+        layout.setBackground(roundedBackground(COLOR_CARD, COLOR_BORDER, 18));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.bottomMargin = dp(14);
+        parent.addView(layout, params);
+        return layout;
+    }
+
+    private void addGap(LinearLayout parent, int heightDp) {
+        View gap = new View(this);
+        parent.addView(gap, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(heightDp)));
+    }
+
+    private Button button(String title, boolean primary) {
+        Button button = new Button(this);
+        button.setText(title);
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setTextColor(primary ? Color.rgb(5, 24, 22) : COLOR_TEXT);
+        button.setPadding(dp(12), dp(8), dp(12), dp(8));
+        button.setMinHeight(dp(48));
+        button.setBackground(roundedBackground(
+                primary ? COLOR_ACCENT : COLOR_CARD_ALT,
+                primary ? 0 : COLOR_BORDER, 12));
+        return button;
+    }
+
+    private Button addFullButton(LinearLayout parent, String title, boolean primary) {
+        Button button = button(title, primary);
+        parent.addView(button, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return button;
+    }
+
     private EditText addPathField(LinearLayout parent, String hint) {
         EditText field = new EditText(this);
         field.setSingleLine(true);
-        field.setTextSize(13.0f);
+        field.setTextSize(14);
+        field.setTextColor(COLOR_TEXT);
+        field.setHintTextColor(COLOR_MUTED);
         field.setHint(hint);
-        field.setPadding(16, 10, 16, 10);
+        field.setPadding(dp(10), dp(8), dp(10), dp(8));
+        field.setBackgroundTintList(android.content.res.ColorStateList.valueOf(COLOR_ACCENT));
         parent.addView(field, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return field;
     }
 
-    private TextView addLabel(LinearLayout parent, String value) {
-        TextView label = new TextView(this);
-        label.setText(value);
-        label.setTextSize(14.0f);
-        label.setPadding(2, 12, 2, 2);
-        parent.addView(label);
-        return label;
+    private void addFieldLabel(LinearLayout parent, String value) {
+        TextView label = text(value, 13, COLOR_MUTED, true);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(12);
+        parent.addView(label, params);
     }
 
-    private Button addButton(LinearLayout parent, String title) {
-        Button button = new Button(this);
-        button.setText(title);
-        parent.addView(button, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        return button;
+    private EditText hiddenPathField() {
+        return new EditText(this);
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(20, 20, 20, 28);
-
-        TextView title = new TextView(this);
-        title.setText("NEX — Native Execution System");
-        title.setTextSize(20.0f);
-        title.setGravity(Gravity.START);
-        content.addView(title);
-
-        TextView explanation = new TextView(this);
-        explanation.setText(
-                "ARM64 runtime bridge • Mali-first Vulkan detection\n" +
-                "Android/Bionic PRoot → Linux/glibc rootfs → Box64 → Wine."
-        );
-        explanation.setTextSize(12.0f);
-        explanation.setPadding(2, 8, 2, 10);
-        content.addView(explanation);
-
-        addLabel(content, "Runtime Pack — SHA-256 from trusted release");
-        packSha256 = addPathField(content, "64-character archive SHA-256");
-        runtimePackButton = addButton(content, "Import & verify Runtime Pack (.nexpak)");
-        packStatusView = addLabel(content, "No runtime pack imported in this session.");
-        packProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        packProgressBar.setMax(100);
-        packProgressBar.setVisibility(android.view.View.GONE);
-        content.addView(packProgressBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        cancelPackButton = addButton(content, "Cancel installation");
-        cancelPackButton.setVisibility(android.view.View.GONE);
-        cancelPackButton.setOnClickListener(view -> {
-            runtimePackCancelRequested = true;
-            cancelPackButton.setEnabled(false);
-            packStatusView.setText("Cancellation requested. Cleaning the temporary installation...");
-        });
-        runtimePackButton.setOnClickListener(view -> chooseRuntimePack());
-
-        addLabel(content, "PRoot Android executable");
-        prootPath = addPathField(content, "/private/runtime/path/proot");
-
-        addLabel(content, "Linux glibc rootfs");
-        rootfsPath = addPathField(content, "/private/runtime/path/rootfs");
-
-        addLabel(content, "Box64 AArch64 glibc binary (inside rootfs)");
-        box64Path = addPathField(content, "/private/runtime/path/rootfs/usr/local/bin/box64");
-
-        addLabel(content, "Wine x86_64 guest binary (inside rootfs)");
-        winePath = addPathField(content, "/private/runtime/path/rootfs/opt/wine/bin/wine64");
-
-        restoreInstalledRuntimePaths();
-
-        addLabel(content, "Existing Wine prefix");
-        prefixPath = addPathField(content, "/absolute/path/to/prefix");
-
-        addLabel(content, "Windows game executable");
-        gamePath = addPathField(content, "/absolute/path/to/game.exe");
-
-        addLabel(content, "Game working directory");
-        workingDirectory = addPathField(content, "/absolute/path/to/game-folder");
-
-        addLabel(content, "Execution chain");
-        TextView executionInfo = new TextView(this);
-        executionInfo.setText("PRoot host (Bionic) + Box64/Wine inside the glibc rootfs");
-        executionInfo.setTextSize(12.0f);
-        content.addView(executionInfo);
-
-        addLabel(content, "Wine prefix architecture");
-        prefixArchitecture = new Spinner(this);
-        prefixArchitecture.setAdapter(new ArrayAdapter<>(
-                this,
-                android.R.layout.simple_spinner_dropdown_item,
-                new String[] {"Win32", "Win64"}));
-        prefixArchitecture.setSelection(1);
-        content.addView(prefixArchitecture);
-
-        addLabel(content, "Game arguments (one argument per line)");
-        gameArguments = new EditText(this);
-        gameArguments.setTextSize(13.0f);
-        gameArguments.setSingleLine(false);
-        gameArguments.setMinLines(2);
-        gameArguments.setMaxLines(5);
-        gameArguments.setHint("--example\n-value");
-        content.addView(gameArguments);
-
-        addLabel(content, "Extra environment (KEY=VALUE, one per line)");
-        environmentOverrides = new EditText(this);
-        environmentOverrides.setTextSize(13.0f);
-        environmentOverrides.setSingleLine(false);
-        environmentOverrides.setMinLines(2);
-        environmentOverrides.setMaxLines(5);
-        environmentOverrides.setHint("DXVK_ASYNC=1");
-        content.addView(environmentOverrides);
-
-        launchButton = addButton(content, "Launch game through PRoot");
-        pollButton = addButton(content, "Check process");
-        stopButton = addButton(content, "Stop process");
-        pollButton.setEnabled(false);
-        stopButton.setEnabled(false);
-
-        statusView = new TextView(this);
-        statusView.setTextSize(12.0f);
-        statusView.setPadding(2, 18, 2, 8);
-        statusView.setText("Initializing native runtime...");
-        content.addView(statusView);
-
         ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setBackgroundColor(COLOR_BACKGROUND);
+
+        LinearLayout content = verticalLayout();
+        content.setPadding(dp(18), dp(28), dp(18), dp(28));
         scrollView.addView(content);
         setContentView(scrollView);
 
-        updateLaunchControls();
+        TextView brand = text("NEX", 30, COLOR_TEXT, true);
+        content.addView(brand);
+        TextView subtitle = text("Windows runtime  •  Android ARM64", 14, COLOR_MUTED, false);
+        content.addView(subtitle);
+        addGap(content, 20);
+
+        LinearLayout runtimeCard = card(content);
+        runtimeCard.addView(text("RUNTIME PACK", 11, COLOR_ACCENT, true));
+        addGap(runtimeCard, 5);
+        runtimeCard.addView(text("Pasang Wine 11 + Box64", 20, COLOR_TEXT, true));
+        addGap(runtimeCard, 5);
+        runtimeCard.addView(text(
+                "Pilih dua file dari ZIP artefak Runtime Pack yang sudah diekstrak.",
+                13, COLOR_MUTED, false));
+        addGap(runtimeCard, 14);
+
+        runtimeInstalledView = text("RUNTIME BELUM DIPASANG", 12, COLOR_MUTED, true);
+        runtimeCard.addView(runtimeInstalledView);
+        addGap(runtimeCard, 12);
+
+        LinearLayout fileRow = new LinearLayout(this);
+        fileRow.setOrientation(LinearLayout.HORIZONTAL);
+        runtimeCard.addView(fileRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        choosePackButton = button("Pilih .nexpak", false);
+        LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        leftParams.rightMargin = dp(5);
+        fileRow.addView(choosePackButton, leftParams);
+
+        chooseChecksumButton = button("Pilih .sha256", false);
+        LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        rightParams.leftMargin = dp(5);
+        fileRow.addView(chooseChecksumButton, rightParams);
+
+        addGap(runtimeCard, 10);
+        packFileView = text("Paket: belum dipilih", 12, COLOR_MUTED, false);
+        runtimeCard.addView(packFileView);
+        addGap(runtimeCard, 5);
+        checksumFileView = text("Checksum: belum dipilih", 12, COLOR_MUTED, false);
+        runtimeCard.addView(checksumFileView);
+        addGap(runtimeCard, 12);
+
+        installRuntimeButton = addFullButton(runtimeCard, "Pasang Runtime Pack", true);
+        installRuntimeButton.setEnabled(false);
+        packProgressBar = new ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal);
+        packProgressBar.setMax(100);
+        packProgressBar.setVisibility(View.GONE);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        progressParams.topMargin = dp(12);
+        runtimeCard.addView(packProgressBar, progressParams);
+
+        packStatusView = text(
+                "Unduh ZIP artefak dari GitHub Actions, ekstrak, lalu pilih kedua file di atas.",
+                12, COLOR_MUTED, false);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusParams.topMargin = dp(10);
+        runtimeCard.addView(packStatusView, statusParams);
+
+        cancelPackButton = addFullButton(runtimeCard, "Batalkan pemasangan", false);
+        cancelPackButton.setVisibility(View.GONE);
+        cancelPackButton.setOnClickListener(view -> {
+            runtimePackCancelRequested = true;
+            cancelPackButton.setEnabled(false);
+            packStatusView.setText("Pembatalan diminta. Membersihkan file sementara...");
+        });
+
+        choosePackButton.setOnClickListener(view -> chooseRuntimePack());
+        chooseChecksumButton.setOnClickListener(view -> chooseRuntimeChecksum());
+        installRuntimeButton.setOnClickListener(view -> installRuntimePack());
+
+        // Runtime paths are internal installation details, not fields users need to fill in.
+        prootPath = hiddenPathField();
+        rootfsPath = hiddenPathField();
+        box64Path = hiddenPathField();
+        winePath = hiddenPathField();
+        restoreInstalledRuntimePaths();
+        updateRuntimeInstalledView();
+
+        advancedToggle = button("Pengaturan lanjutan  +", false);
+        LinearLayout.LayoutParams advancedToggleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        advancedToggleParams.bottomMargin = dp(8);
+        content.addView(advancedToggle, advancedToggleParams);
+
+        advancedContainer = verticalLayout();
+        advancedContainer.setVisibility(View.GONE);
+        content.addView(advancedContainer);
+
+        LinearLayout executionCard = card(advancedContainer);
+        executionCard.addView(text("KONFIGURASI PELUNCURAN", 11, COLOR_ACCENT, true));
+        addFieldLabel(executionCard, "Wine prefix yang sudah ada");
+        prefixPath = addPathField(executionCard, "/path/ke/prefix");
+        addFieldLabel(executionCard, "File game Windows (.exe)");
+        gamePath = addPathField(executionCard, "/path/ke/game.exe");
+        addFieldLabel(executionCard, "Folder kerja game");
+        workingDirectory = addPathField(executionCard, "/path/ke/folder-game");
+        addFieldLabel(executionCard, "Arsitektur prefix");
+        prefixArchitecture = new Spinner(this);
+        prefixArchitecture.setAdapter(new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item,
+                new String[] {"Win32", "Win64"}));
+        prefixArchitecture.setSelection(1);
+        executionCard.addView(prefixArchitecture);
+        addFieldLabel(executionCard, "Argumen game (satu per baris)");
+        gameArguments = new EditText(this);
+        gameArguments.setTextSize(14);
+        gameArguments.setTextColor(COLOR_TEXT);
+        gameArguments.setHintTextColor(COLOR_MUTED);
+        gameArguments.setMinLines(2);
+        gameArguments.setMaxLines(4);
+        gameArguments.setHint("-windowed");
+        executionCard.addView(gameArguments);
+        addFieldLabel(executionCard, "Environment tambahan (KEY=VALUE)");
+        environmentOverrides = new EditText(this);
+        environmentOverrides.setTextSize(14);
+        environmentOverrides.setTextColor(COLOR_TEXT);
+        environmentOverrides.setHintTextColor(COLOR_MUTED);
+        environmentOverrides.setMinLines(2);
+        environmentOverrides.setMaxLines(4);
+        environmentOverrides.setHint("DXVK_ASYNC=1");
+        executionCard.addView(environmentOverrides);
+        addGap(executionCard, 12);
+
+        launchButton = addFullButton(executionCard, "Jalankan melalui PRoot", true);
+        pollButton = addFullButton(executionCard, "Periksa proses", false);
+        stopButton = addFullButton(executionCard, "Hentikan proses", false);
+        pollButton.setEnabled(false);
+        stopButton.setEnabled(false);
+
+        statusView = text("Memulai NEX...", 12, COLOR_MUTED, false);
+        LinearLayout.LayoutParams runtimeStatusParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        runtimeStatusParams.topMargin = dp(12);
+        executionCard.addView(statusView, runtimeStatusParams);
+
+        advancedToggle.setOnClickListener(view -> {
+            boolean show = advancedContainer.getVisibility() != View.VISIBLE;
+            advancedContainer.setVisibility(show ? View.VISIBLE : View.GONE);
+            advancedToggle.setText(show ? "Tutup pengaturan lanjutan  −" :
+                    "Pengaturan lanjutan  +");
+        });
+
         launchButton.setOnClickListener(view -> launchGame());
         pollButton.setOnClickListener(view -> checkProcess());
         stopButton.setOnClickListener(view -> stopProcess());
 
+        updateLaunchControls();
         initializeNex();
+    }
+
+    private void updateRuntimeInstalledView() {
+        boolean installed = isExecutableFile(prootPath.getText().toString()) &&
+                new File(rootfsPath.getText().toString()).isDirectory() &&
+                isExecutableFile(box64Path.getText().toString()) &&
+                isExecutableFile(winePath.getText().toString());
+        runtimeInstalledView.setText(installed
+                ? "RUNTIME TERPASANG  •  PRoot + Box64 + Wine"
+                : "RUNTIME BELUM DIPASANG");
+        runtimeInstalledView.setTextColor(installed ? COLOR_ACCENT : COLOR_MUTED);
     }
 
     private void restoreInstalledRuntimePaths() {
@@ -229,44 +382,117 @@ public final class MainActivity extends Activity {
 
     private void chooseRuntimePack() {
         if (runtimePackInProgress) return;
-        String digest = packSha256.getText().toString().trim();
-        if (!digest.matches("(?i)[0-9a-f]{64}")) {
-            packStatusView.setText(
-                    "Paste the 64-character SHA-256 published separately with the trusted release.");
-            return;
-        }
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             startActivityForResult(intent, REQUEST_RUNTIME_PACK);
         } catch (RuntimeException error) {
-            packStatusView.setText("File picker unavailable: " + error.getMessage());
+            packStatusView.setText("Pemilih berkas tidak tersedia: " + error.getMessage());
         }
+    }
+
+    private void chooseRuntimeChecksum() {
+        if (runtimePackInProgress) return;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_RUNTIME_CHECKSUM);
+        } catch (RuntimeException error) {
+            packStatusView.setText("Pemilih checksum tidak tersedia: " + error.getMessage());
+        }
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) return cursor.getString(index);
+            }
+        } catch (Exception ignored) {
+            // Fall back to the last URI segment for providers without display-name support.
+        }
+        String segment = uri.getLastPathSegment();
+        return segment == null ? "selected file" : segment;
+    }
+
+    private String readChecksumFile(Uri uri) throws Exception {
+        try (InputStream input = getContentResolver().openInputStream(uri)) {
+            if (input == null) throw new java.io.IOException("Tidak bisa membaca file checksum.");
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[1024];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (output.size() + count > 4096) {
+                    throw new java.io.IOException("File checksum terlalu besar.");
+                }
+                output.write(buffer, 0, count);
+            }
+            String value = new String(output.toByteArray(), StandardCharsets.UTF_8);
+            for (String token : value.trim().split("\\s+")) {
+                if (token.matches("(?i)[0-9a-f]{64}")) {
+                    return token.toLowerCase(Locale.ROOT);
+                }
+            }
+        }
+        throw new java.io.IOException("Tidak menemukan SHA-256 64 karakter di file .sha256.");
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_RUNTIME_PACK || resultCode != RESULT_OK ||
-                data == null || data.getData() == null) {
-            return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+
+        Uri selected = data.getData();
+        if (requestCode == REQUEST_RUNTIME_PACK) {
+            selectedRuntimePackUri = selected;
+            selectedRuntimePackName = displayName(selected);
+            packFileView.setText("Paket: " + selectedRuntimePackName);
+            updatePackSelectionState();
+        } else if (requestCode == REQUEST_RUNTIME_CHECKSUM) {
+            try {
+                selectedRuntimeDigest = readChecksumFile(selected);
+                checksumFileView.setText("Checksum: " +
+                        selectedRuntimeDigest.substring(0, 16) + "…");
+                updatePackSelectionState();
+            } catch (Exception error) {
+                selectedRuntimeDigest = "";
+                checksumFileView.setText("Checksum: tidak valid");
+                packStatusView.setText(error.getMessage());
+                updatePackSelectionState();
+            }
         }
-        installRuntimePack(data.getData());
     }
 
-    private void installRuntimePack(Uri source) {
+    private void updatePackSelectionState() {
+        boolean ready = selectedRuntimePackUri != null &&
+                selectedRuntimeDigest.matches("(?i)[0-9a-f]{64}");
+        installRuntimeButton.setEnabled(ready && !runtimePackInProgress);
+        if (ready) {
+            packStatusView.setText("Dua file siap. Tekan Pasang Runtime Pack.");
+        } else {
+            packStatusView.setText("Pilih file .nexpak dan file .sha256 dari artefak yang sama.");
+        }
+    }
+
+    private void installRuntimePack() {
         if (processHandle != 0L) {
-            packStatusView.setText("Stop the tracked process before replacing runtime files.");
+            packStatusView.setText("Hentikan proses game sebelum mengganti runtime.");
             return;
         }
-        if (runtimePackInProgress) return;
+        if (runtimePackInProgress || selectedRuntimePackUri == null ||
+                !selectedRuntimeDigest.matches("(?i)[0-9a-f]{64}")) return;
 
-        final String expectedDigest = packSha256.getText().toString().trim();
+        final Uri source = selectedRuntimePackUri;
+        final String expectedDigest = selectedRuntimeDigest;
         runtimePackInProgress = true;
         runtimePackCancelRequested = false;
         setPackInstalling(true);
-        packStatusView.setText("Preparing secure Runtime Pack import...");
+        packStatusView.setText("Menyiapkan pemasangan...");
 
         runtimePackExecutor.execute(() -> {
             try {
@@ -282,13 +508,11 @@ public final class MainActivity extends Activity {
                                                 (completedBytes * 100L) / totalBytes);
                                         packProgressBar.setIndeterminate(false);
                                         packProgressBar.setProgress(percent);
-                                        packStatusView.setText(stage + " • " + percent + "% (" +
-                                                formatMegabytes(completedBytes) + " / " +
-                                                formatMegabytes(totalBytes) + ")");
+                                        packStatusView.setText(stage + "  •  " + percent + "%");
                                     } else {
                                         packProgressBar.setIndeterminate(true);
-                                        packStatusView.setText(stage + " • " +
-                                                formatMegabytes(completedBytes) + " processed");
+                                        packStatusView.setText(stage + "  •  " +
+                                                formatMegabytes(completedBytes));
                                     }
                                 });
                             }
@@ -312,24 +536,19 @@ public final class MainActivity extends Activity {
                             .putString("box64", pack.box64Executable.getAbsolutePath())
                             .putString("wine", pack.wineExecutable.getAbsolutePath())
                             .apply();
-                    packStatusView.setText(
-                            "Installed " + pack.packId + " v" + pack.version +
-                            " • " + pack.fileCount + " verified filesystem objects\n" +
-                            "PRoot: Android ARM64/Bionic\n" +
-                            "Box64: AArch64/glibc inside Linux rootfs\n" +
-                            "Wine: x86_64 Linux guest ELF\n" +
-                            "Runtime paths saved. Launch controls are available."
-                    );
+                    updateRuntimeInstalledView();
+                    packStatusView.setText("Runtime Pack " + pack.version +
+                            " berhasil dipasang. " + pack.fileCount + " objek diverifikasi.");
                     updateLaunchControls();
                 });
             } catch (InterruptedIOException error) {
                 runOnUiThread(() -> {
-                    if (!isFinishing()) packStatusView.setText("Runtime Pack installation cancelled.");
+                    if (!isFinishing()) packStatusView.setText("Pemasangan dibatalkan.");
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
                     if (!isFinishing()) {
-                        packStatusView.setText("Runtime Pack rejected: " + error.getMessage());
+                        packStatusView.setText("Pemasangan gagal: " + error.getMessage());
                     }
                 });
             } finally {
@@ -338,6 +557,7 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing()) return;
                     setPackInstalling(false);
+                    updatePackSelectionState();
                     updateLaunchControls();
                 });
             }
@@ -345,14 +565,18 @@ public final class MainActivity extends Activity {
     }
 
     private String formatMegabytes(long bytes) {
-        return String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
+        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
     }
 
     private void setPackInstalling(boolean installing) {
-        runtimePackButton.setEnabled(!installing);
-        cancelPackButton.setVisibility(installing ? android.view.View.VISIBLE : android.view.View.GONE);
+        choosePackButton.setEnabled(!installing);
+        chooseChecksumButton.setEnabled(!installing);
+        installRuntimeButton.setEnabled(!installing &&
+                selectedRuntimePackUri != null &&
+                selectedRuntimeDigest.matches("(?i)[0-9a-f]{64}"));
+        cancelPackButton.setVisibility(installing ? View.VISIBLE : View.GONE);
         cancelPackButton.setEnabled(installing);
-        packProgressBar.setVisibility(installing ? android.view.View.VISIBLE : android.view.View.GONE);
+        packProgressBar.setVisibility(installing ? View.VISIBLE : View.GONE);
         packProgressBar.setIndeterminate(installing);
         if (!installing) packProgressBar.setProgress(0);
         updateLaunchControls();
@@ -362,40 +586,38 @@ public final class MainActivity extends Activity {
         try {
             runtimeHandle = NexBridge.createRuntime();
             if (runtimeHandle == 0L) {
-                statusView.setText("NEX native runtime creation failed.");
+                statusView.setText("NEX native runtime gagal dibuat.");
                 return;
             }
 
             boolean initialized = NexBridge.initializeRuntime(
                     runtimeHandle, 1, 2, true, true);
             if (!initialized) {
-                statusView.setText("NEX runtime initialization failed.");
+                statusView.setText("Inisialisasi NEX gagal.");
                 return;
             }
 
             boolean started = NexBridge.startRuntime(runtimeHandle);
             statusView.setText(
-                    "NEX runtime ready: " + started + "\n" +
-                    "Runtime state: " + NexBridge.runtimeState(runtimeHandle) + "\n" +
+                    "NEX runtime: " + (started ? "siap" : "tidak aktif") + "\n" +
                     "Vulkan: " + NexBridge.graphicsSummary()
             );
         } catch (UnsatisfiedLinkError error) {
-            statusView.setText("NEX native library could not be loaded:\n" +
-                    error.getMessage());
+            statusView.setText("Library native NEX tidak bisa dimuat: " + error.getMessage());
         } catch (RuntimeException error) {
-            statusView.setText("NEX initialization error:\n" + error.getMessage());
+            statusView.setText("Kesalahan NEX: " + error.getMessage());
         }
     }
 
     private String[] parseLines(EditText field) {
-        String text = field.getText().toString();
-        if (text.trim().isEmpty()) return new String[0];
+        String value = field.getText().toString();
+        if (value.trim().isEmpty()) return new String[0];
 
-        String[] lines = text.split("\\r?\\n");
+        String[] lines = value.split("\\r?\\n");
         ArrayList<String> values = new ArrayList<>();
         for (String line : lines) {
-            String value = line.trim();
-            if (!value.isEmpty()) values.add(value);
+            String entry = line.trim();
+            if (!entry.isEmpty()) values.add(entry);
         }
         return values.toArray(new String[0]);
     }
@@ -406,7 +628,7 @@ public final class MainActivity extends Activity {
         for (String line : parseLines(environmentOverrides)) {
             int separator = line.indexOf('=');
             if (separator <= 0) {
-                statusView.setText("Invalid environment entry: " + line);
+                statusView.setText("Environment tidak valid: " + line);
                 return null;
             }
             names.add(line.substring(0, separator).trim());
@@ -419,8 +641,8 @@ public final class MainActivity extends Activity {
     }
 
     private void launchGame() {
-        if (processHandle != 0L) {
-            statusView.setText("A process is already tracked. Stop it before launching another game.");
+        if (runtimePackInProgress || processHandle != 0L) {
+            statusView.setText("Selesaikan proses yang sedang berjalan terlebih dahulu.");
             return;
         }
         String prefix = prefixPath.getText().toString().trim();
@@ -436,11 +658,11 @@ public final class MainActivity extends Activity {
                 rootfsPath.getText().toString().trim(),
                 winePath.getText().toString().trim());
         if (box64Guest == null || wineGuest == null) {
-            statusView.setText("Box64/Wine paths must be inside the installed Linux rootfs.");
+            statusView.setText("Runtime PRoot/Box64/Wine belum siap.");
             return;
         }
 
-        statusView.setText("Starting PRoot → Box64 → Wine...");
+        statusView.setText("Menjalankan PRoot → Box64 → Wine...");
         NexBridge.ProotLaunchResult launched = NexBridge.launchProot(
                 prootPath.getText().toString().trim(),
                 rootfsPath.getText().toString().trim(),
@@ -448,12 +670,12 @@ public final class MainActivity extends Activity {
                 parseLines(gameArguments), environment[0], environment[1],
                 prefixArchitecture.getSelectedItemPosition());
         if (!launched.success()) {
-            statusView.setText("PRoot launch rejected. Error: " + launched.launchError +
-                    ", system errno: " + launched.systemError);
+            statusView.setText("Peluncuran gagal. Error: " + launched.launchError +
+                    ", errno: " + launched.systemError);
             return;
         }
         processHandle = launched.handle;
-        statusView.setText("PRoot process started. Check process status after startup.");
+        statusView.setText("Proses PRoot dimulai. Periksa status setelah startup.");
         updateLaunchControls();
     }
 
@@ -463,7 +685,8 @@ public final class MainActivity extends Activity {
             String canonicalFile = new File(hostFile).getCanonicalPath();
             String prefix = canonicalRoot + File.separator;
             if (!canonicalFile.startsWith(prefix)) return null;
-            return "/" + canonicalFile.substring(prefix.length()).replace(File.separatorChar, '/');
+            return "/" + canonicalFile.substring(prefix.length())
+                    .replace(File.separatorChar, '/');
         } catch (java.io.IOException error) {
             return null;
         }
@@ -475,49 +698,47 @@ public final class MainActivity extends Activity {
                 new File(rootfsPath.getText().toString()).isDirectory() &&
                 isExecutableFile(box64Path.getText().toString()) &&
                 isExecutableFile(winePath.getText().toString());
-        launchButton.setEnabled(runtimeReady && processHandle == 0L && !runtimePackInProgress);
+        launchButton.setEnabled(runtimeReady && processHandle == 0L &&
+                !runtimePackInProgress);
         pollButton.setEnabled(processHandle != 0L);
         stopButton.setEnabled(processHandle != 0L);
     }
 
     private void checkProcess() {
         if (processHandle == 0L) {
-            statusView.setText("No active NEX process.");
+            statusView.setText("Tidak ada proses NEX aktif.");
             return;
         }
 
         NexBridge.ProcessStatus result = NexBridge.pollProcess(processHandle);
         if (result.running()) {
-            statusView.setText("Game process is still running.");
+            statusView.setText("Proses game masih berjalan.");
         } else if (result.completed()) {
-            statusView.setText(
-                    "Game process completed.\nExit code: " + result.exitCode +
-                    "\nTermination signal: " + result.terminationSignal
-            );
+            statusView.setText("Proses selesai. Exit code: " + result.exitCode +
+                    " • Signal: " + result.terminationSignal);
             releaseProcessHandle();
             updateLaunchControls();
         } else {
-            statusView.setText("Process polling failed. System error: " +
-                    result.systemError);
+            statusView.setText("Pemeriksaan proses gagal. errno: " + result.systemError);
         }
     }
 
     private void stopProcess() {
         if (processHandle == 0L) {
-            statusView.setText("No active NEX process.");
+            statusView.setText("Tidak ada proses NEX aktif.");
             return;
         }
 
         boolean requested = NexBridge.terminateProcess(processHandle);
         NexBridge.ProcessStatus result = NexBridge.waitForProcess(processHandle, 1000L);
         if (result.completed()) {
-            statusView.setText("Game process stopped. Exit code: " + result.exitCode +
-                    ", signal: " + result.terminationSignal);
+            statusView.setText("Proses dihentikan. Exit code: " + result.exitCode +
+                    " • Signal: " + result.terminationSignal);
             releaseProcessHandle();
             updateLaunchControls();
         } else {
-            statusView.setText("Stop requested: " + requested +
-                    ". Process may still be shutting down; check again.");
+            statusView.setText("Permintaan berhenti: " + requested +
+                    ". Periksa status kembali.");
         }
     }
 
