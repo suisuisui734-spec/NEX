@@ -45,8 +45,14 @@ if(ANDROID)
 
   # Populated from the pinned LGPL Winlator-App source by the vendor script.
   set(NEX_XSERVER_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/android/winlator")
+  set(NEX_GLADIO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/android/gladiorenderer")
+  set(NEX_VORTEK_INCLUDE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/android/vortekrenderer/include")
   if(NOT EXISTS "${NEX_XSERVER_ROOT}/src/xconnector_epoll.c")
     message(FATAL_ERROR "X Server sources missing. Run tools/vendor_winlator_xserver.py.")
+  endif()
+  if(NOT EXISTS "${NEX_GLADIO_ROOT}/src/main.c" OR
+     NOT EXISTS "${NEX_VORTEK_INCLUDE_ROOT}/vortek.h")
+    message(FATAL_ERROR "GLX GLadio renderer sources missing. Run tools/vendor_winlator_xserver.py.")
   endif()
   add_library(nex_xserver SHARED
     ${NEX_XSERVER_ROOT}/src/drawable.c
@@ -59,8 +65,30 @@ if(ANDROID)
     ${NEX_XSERVER_ROOT}/src/arrays.c
     ${NEX_XSERVER_ROOT}/src/ring_buffer.c
     ${NEX_XSERVER_ROOT}/src/wine_registry_editor.c
+    # GLadio GLES renderer supplies the JNI implementation used by GLXExtension.
+    # Build it into the same shared object as the X server to avoid a second
+    # library load and to share the X server's EGL/native helpers.
+    ${NEX_GLADIO_ROOT}/src/main.c
+    ${NEX_GLADIO_ROOT}/src/gl_context.c
+    ${NEX_GLADIO_ROOT}/src/gl_renderer.c
+    ${NEX_GLADIO_ROOT}/src/request_handler.c
+    ${NEX_GLADIO_ROOT}/src/shader_material.c
+    ${NEX_GLADIO_ROOT}/src/shader_converter.c
+    ${NEX_GLADIO_ROOT}/src/gl_formats.c
+    ${NEX_GLADIO_ROOT}/src/gl_texture.c
+    ${NEX_GLADIO_ROOT}/src/attrib_stack.c
+    ${NEX_GLADIO_ROOT}/src/gl_query.c
+    ${NEX_GLADIO_ROOT}/src/compressed_texture.c
+    ${NEX_GLADIO_ROOT}/src/arb_program.c
+    ${NEX_GLADIO_ROOT}/src/gl_buffer.c
+    ${NEX_GLADIO_ROOT}/src/gl_vao.c
+    ${NEX_GLADIO_ROOT}/src/gl_framebuffer.c
   )
-  target_include_directories(nex_xserver PRIVATE "${NEX_XSERVER_ROOT}/include")
+  target_include_directories(nex_xserver PRIVATE
+    "${NEX_XSERVER_ROOT}/include"
+    "${NEX_GLADIO_ROOT}/include"
+    "${NEX_VORTEK_INCLUDE_ROOT}"
+  )
   target_compile_options(nex_xserver PRIVATE -O2 -Wno-unused-function -Wimplicit-function-declaration)
   target_compile_definitions(nex_xserver PRIVATE _POSIX_C_SOURCE=200809L)
   find_library(NEX_LOG_LIBRARY log REQUIRED)
